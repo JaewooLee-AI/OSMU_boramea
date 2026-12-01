@@ -53,6 +53,33 @@ for _env_path in (PROJECT_ROOT / ".env", Path.cwd() / ".env"):
     except Exception as _exc:  # noqa: BLE001
         print(f"[main] .env 로드 건너뜀 ({_env_path}): {_exc}")
 
+from core.db import DATA_DIR  # noqa: E402
+
+
+def _setup_logging() -> None:
+    """경고 이상은 데이터 폴더의 osmu.log에 남긴다(예전에는 except…pass로 사라지던 오류).
+
+    OSMU_DEBUG=1이면 debug까지 기록한다. 로그 파일을 못 만들어도 앱은 그대로 뜬다.
+    """
+    import logging
+    import os
+    from logging.handlers import RotatingFileHandler
+
+    try:
+        Path(DATA_DIR).mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            Path(DATA_DIR) / "osmu.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8"
+        )
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        root = logging.getLogger()
+        root.setLevel(logging.DEBUG if os.environ.get("OSMU_DEBUG") == "1" else logging.WARNING)
+        root.addHandler(handler)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[main] 로그 파일을 만들지 못했습니다: {exc}")
+
+
+_setup_logging()
+
 from core import repo  # noqa: E402
 from core.brand_seed import apply_seed_fixes, seed_if_empty  # noqa: E402
 from core.db import init_db  # noqa: E402

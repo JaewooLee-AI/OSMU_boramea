@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import logging
 import flet as ft
 
 from ai_workers import post_types
@@ -40,7 +41,7 @@ def build(page: ft.Page, scale: float, state: AppState, refresh) -> ft.Control:
                 try:
                     status.update()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logging.getLogger(__name__).debug("flet_app/views/blog_panel.py:42 오류를 무시하고 계속합니다", exc_info=True)
 
         page.run_thread(work)
 

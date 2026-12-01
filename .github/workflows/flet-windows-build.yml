@@ -27,6 +27,8 @@ on:
       - "core/**"
       - "ai_workers/**"
       - "cards/**"
+      - "tests/**"
+      - "requirements.txt"
       - "installer/**"
       - ".github/workflows/flet-windows-build.yml"
   workflow_dispatch:
@@ -48,7 +50,32 @@ env:
   FLET_CLI_NO_RICH_OUTPUT: "1"
 
 jobs:
+  # 빌드(약 13분) 전에 시험부터 돌린다. 시험이 하나라도 실패하면 build 잡이 시작되지 않아
+  # 설치 파일이 Release로 나가지 않는다. LLM·네트워크·실제 데이터 폴더는 쓰지 않는 시험이라
+  # API 키가 필요 없다(임시 폴더 사용). 기준 그림 비교 시험도 포함된다 — 글꼴을 저장소에 동봉하므로
+  # OS가 달라도 같아야 하지만 Linux에서의 허용 폭은 처음 돌려 보고 확인한다.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Run tests
+        run: python -m pytest tests -q
+
   build:
+    needs: test
     runs-on: windows-latest
     # flet build가 멈추면 기본 6시간을 기다리지 않고 40분 안에 실패시킨다.
     timeout-minutes: 40

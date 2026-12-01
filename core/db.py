@@ -1,12 +1,8 @@
 """SQLite connection + schema for the unified OSMU engine.
 
-Replaces OSMU_admin's Supabase client (core/db_client.py) and OSMU_web's
-Supabase JS client. The whole point of folding both apps into one Streamlit
-process is that there is no longer a Vercel 10s serverless timeout to work
-around, and therefore no reason to keep a hosted Postgres just to act as an
-async message queue between two runtimes — a single local file does the job
-with zero network latency, zero free-tier storage ceiling, and no RLS/service
--role key handling.
+데스크톱 앱 하나가 로컬 SQLite 파일(데이터 폴더의 osmu.db)에 모든 것을 저장한다.
+원격 DB·서버·큐가 없으므로 네트워크 지연도, 서비스 키 관리도 필요 없다. (예전 Streamlit·Supabase
+시절 구조의 흔적은 이 머리말에서 걷어냈다.)
 
 Everything that was a Postgres `jsonb`/`text[]` column is stored here as a
 JSON-encoded TEXT column; `core.repo` is the only module that knows that, so
@@ -16,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -428,7 +425,7 @@ def init_db() -> None:
             # 킷이 하나도 없으면(새 설치) 빈 '기본' 킷을 만듭니다. 내용은
             # core.brand_seed.seed_if_empty()가 채웁니다.
             if conn.execute("select count(*) from brand_kit").fetchone()[0] == 0:
-                conn.execute(f"insert into brand_kit (name) values ('{DEFAULT_KIT_NAME}')")
+                conn.execute("insert into brand_kit (name) values (?)", (DEFAULT_KIT_NAME,))
             conn.commit()
         _initialized = True
 
@@ -508,8 +505,21 @@ _APP_SETTINGS_COLUMNS = (
 KIT_STATE_KEYS = ("sweep", "category_sweep")
 
 
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def ident(name: str) -> str:
+    """SQL 식별자(테이블·컬럼 이름)를 f-string으로 넣기 전에 검사한다.
+
+    값은 `?`로 바인딩하지만 이름은 바인딩이 안 된다. 지금은 모두 코드 안의 상수지만,
+    나중에 바깥 값이 들어와도 SQL이 깨지거나 주입되지 않게 영문·숫자·밑줄만 통과시킨다."""
+    if not isinstance(name, str) or not _IDENT_RE.match(name):
+        raise ValueError(f"SQL 식별자로 쓸 수 없는 이름: {name!r}")
+    return name
+
+
 def _columns(conn: sqlite3.Connection, table: str) -> list:
-    return [row["name"] for row in conn.execute(f"pragma table_info({table})")]
+    return [row["name"] for row in conn.execute(f"pragma table_info({ident(table)})")]
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -517,7 +527,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         existing = set(_columns(conn, table))
         for name, decl in columns.items():
             if name not in existing:
-                conn.execute(f"alter table {table} add column {name} {decl}")
+                conn.execute(f"alter table {ident(table)} add column {ident(name)} {decl}")
                 print(f"[db] migrated: {table}.{name} 컬럼 추가")
     for ddl in _ADDED_INDEXES:
         conn.execute(ddl)
@@ -546,20 +556,20 @@ def _migrate_single_brand_kit(conn: sqlite3.Connection) -> None:
 
         for table, names in (("company_profile", _COMPANY_COLUMNS), ("app_settings", _APP_SETTINGS_COLUMNS)):
             values = {k: old[k] for k in names if old.get(k) is not None}
-            conn.execute(f"insert or ignore into {table} (id) values (1)")
+            conn.execute(f"insert or ignore into {ident(table)} (id) values (1)")
             if values:
-                assignments = ", ".join(f"{k} = ?" for k in values)
-                conn.execute(f"update {table} set {assignments} where id = 1", tuple(values.values()))
+                assignments = ", ".join(f"{ident(k)} = ?" for k in values)
+                conn.execute(f"update {ident(table)} set {assignments} where id = 1", tuple(values.values()))
 
         conn.execute("drop table if exists brand_kit_new")
         conn.execute(_brand_kit_ddl("brand_kit_new"))
         shared = [c for c in _columns(conn, "brand_kit_new") if c in old_columns]
-        cols = ", ".join(shared)
+        cols = ", ".join(ident(c) for c in shared)
         conn.execute(f"insert into brand_kit_new ({cols}) select {cols} from brand_kit")
         conn.execute("drop table brand_kit")
         conn.execute("alter table brand_kit_new rename to brand_kit")
         if conn.execute("select count(*) from brand_kit").fetchone()[0] == 0:
-            conn.execute(f"insert into brand_kit (name) values ('{DEFAULT_KIT_NAME}')")
+            conn.execute("insert into brand_kit (name) values (?)", (DEFAULT_KIT_NAME,))
 
         kit = conn.execute("select id, name from brand_kit order by id limit 1").fetchone()
         conn.execute(

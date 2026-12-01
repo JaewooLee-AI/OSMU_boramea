@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import logging
 from typing import Callable, Optional
 
 import flet as ft
@@ -44,7 +45,7 @@ def confirm_delete_campaign(page: ft.Page, campaign: dict, on_done: Callable[[],
             try:
                 library.purge(campaign["id"], cards=True, video=True)
             except Exception:  # noqa: BLE001 — 파일 정리가 실패해도 글 삭제는 한다
-                pass
+                logging.getLogger(__name__).debug("flet_app/dialogs.py:46 오류를 무시하고 계속합니다", exc_info=True)
         repo.delete_campaign(campaign["id"])
         on_done()
 

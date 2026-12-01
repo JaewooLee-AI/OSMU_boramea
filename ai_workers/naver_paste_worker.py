@@ -24,6 +24,7 @@ assume a real person is at the keyboard.
 """
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 import re
@@ -252,7 +253,7 @@ def _popup_still_visible(page, editor_frame) -> bool:
                 if el and el.is_visible():
                     return True
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:254 오류를 무시하고 계속합니다", exc_info=True)
     return False
 
 
@@ -268,7 +269,7 @@ def _log_popup_html(page, editor_frame, when: str) -> None:
                 if html:
                     print(f"[naver_paste_worker] popup HTML ({when}, {sel}): {html}")
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:270 오류를 무시하고 계속합니다", exc_info=True)
 
 
 def _dismiss_draft_restore_popup(page, editor_frame, timeout_s: float = 120.0) -> None:
@@ -339,7 +340,7 @@ def _query_selector_retry(editor_frame, selectors: list[str], timeout_s: float =
                 if el and el.is_visible():
                     return el
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:341 오류를 무시하고 계속합니다", exc_info=True)
         time.sleep(0.3)
     return None
 
@@ -358,7 +359,7 @@ def _click_until_focused(editor_frame, el, when: str, attempts: int = 15) -> boo
         try:
             el.click(force=True)
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:360 오류를 무시하고 계속합니다", exc_info=True)
         time.sleep(0.3)
         try:
             tag = editor_frame.evaluate("() => document.activeElement && document.activeElement.tagName")
@@ -417,7 +418,7 @@ def _upload_photo_at_cursor(page, editor_frame, file_path: Path) -> bool:
             try:
                 btn.scroll_into_view_if_needed(timeout=2000)
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:419 오류를 무시하고 계속합니다", exc_info=True)
             box = btn.bounding_box()
             if not box or box["width"] == 0 or box["height"] == 0:
                 print(f"[naver_paste_worker] photo selector '{sel}' matched but has no visible box — skipping")
@@ -477,11 +478,11 @@ def _log_visible_buttons(editor_frame, page, when: str) -> None:
                         cls = (el.get_attribute("class") or "")[:60]
                         seen.append(f"'{text}'|{cls}")
                 except Exception:
-                    pass
+                    logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:479 오류를 무시하고 계속합니다", exc_info=True)
             if seen:
                 print(f"[naver_paste_worker] visible buttons ({when}): {seen[:25]}")
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:483 오류를 무시하고 계속합니다", exc_info=True)
 
 
 # Campaigns with a publish run in progress (from the paste through the human
@@ -580,7 +581,7 @@ def _run(campaign_id: str, on_status: Callable[[str], None]) -> None:
                 try:
                     page.bring_to_front()
                 except Exception:
-                    pass
+                    logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:582 오류를 무시하고 계속합니다", exc_info=True)
                 _human_delay(1.0, 1.5)
 
                 if "nidlogin" in page.url:
@@ -809,7 +810,7 @@ def _run(campaign_id: str, on_status: Callable[[str], None]) -> None:
                 if browser is not None:
                     browser.close()
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("ai_workers/naver_paste_worker.py:811 오류를 무시하고 계속합니다", exc_info=True)
 
 
 if __name__ == "__main__":

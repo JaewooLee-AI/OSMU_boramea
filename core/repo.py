@@ -19,6 +19,7 @@ from core.db import (
     DEFAULT_KIT_NAME,
     dumps,
     get_conn,
+    ident,
     loads,
 )
 
@@ -375,11 +376,11 @@ def _save_single_row(table: str, allowed, json_cols, bool_cols, fields: Dict[str
     if not fields:
         return
     encoded = _encode(fields, json_cols, bool_cols)
-    assignments = ", ".join(f"{k} = ?" for k in encoded)
+    assignments = ", ".join(f"{ident(k)} = ?" for k in encoded)
     with get_conn() as conn:
-        conn.execute(f"insert or ignore into {table} (id) values (1)")
+        conn.execute(f"insert or ignore into {ident(table)} (id) values (1)")
         conn.execute(
-            f"update {table} set {assignments}, updated_at = datetime('now') where id = 1",
+            f"update {ident(table)} set {assignments}, updated_at = datetime('now') where id = 1",
             tuple(encoded.values()),
         )
 

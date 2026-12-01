@@ -7,6 +7,7 @@
 모든 폰트는 먼저 assets/fonts(배포 번들 포함)에서 찾고, 없을 때만 시스템 폰트를 쓴다.
 디스플레이 폰트에 없는 글자(예: ✔)가 들어간 문구는 본문 폰트로 자동 대체한다.
 """
+import logging
 import os
 import contextvars
 from functools import lru_cache
@@ -190,7 +191,7 @@ def _family_font(fid: str, size: int, weight: str) -> Optional[ImageFont.FreeTyp
             try:
                 font.set_variation_by_axes([int(wght)])
             except Exception:
-                pass
+                logging.getLogger(__name__).warning("cards/fonts.py:192 오류를 무시하고 계속합니다", exc_info=True)
         return font
     except Exception:
         return None

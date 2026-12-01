@@ -15,6 +15,7 @@ Flet exe에는 subprocess로 띄울 python.exe가 없다). run()은 담당자가
 """
 from __future__ import annotations
 
+import logging
 import time
 
 import flet as ft
@@ -199,7 +200,7 @@ def _build_card(
                 try:
                     publish_status.update()
                 except Exception:  # noqa: BLE001 — 화면이 이미 다시 그려졌으면 무시
-                    pass
+                    logging.getLogger(__name__).debug("flet_app/views/naver_publish_view.py:201 오류를 무시하고 계속합니다", exc_info=True)
 
             def _work() -> None:
                 # run()이 게시 창이 닫힐 때까지 돌아오지 않으므로, 그동안 버튼은
@@ -223,7 +224,7 @@ def _build_card(
                         try:
                             publish_button.update()
                         except Exception:  # noqa: BLE001
-                            pass
+                            logging.getLogger(__name__).debug("flet_app/views/naver_publish_view.py:225 오류를 무시하고 계속합니다", exc_info=True)
 
             page.run_thread(_work)
 

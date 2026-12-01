@@ -39,6 +39,8 @@ import re
 
 from typing import Dict, List, Tuple
 
+from core.brand_seed import EMAIL as _EMAIL, PHONE as _PHONE
+
 Field = Tuple[str, str, str]  # (key, 라벨, placeholder)
 
 
@@ -70,7 +72,7 @@ NOTICE = Sheet(
         ("how", "상담·방문 방법", "예: 휴대폰 예약 후 단지내상가 1207호 방문 상담"),
         ("link", "플레이스·블로그 링크", "예: https://map.naver.com/p/entry/place/1831830873"),
         ("deadline", "접수·일정 기한", "예: 입주 가능 시기 및 협의 일정"),
-        ("contact", "문의", "예: 010-4108-3268 / gracesoljy@gmail.com"),
+        ("contact", "문의", f"예: {_PHONE} / {_EMAIL}"),
     ],
 )
 
@@ -91,7 +93,7 @@ PRODUCT = Sheet(
         ("size", "면적·구조", "예: 전용 84㎡ / 방3·화2"),
         ("options", "옵션·주차·특징", "예: 시스템 에어컨, 세대별 주차, 역세권·공원 뷰"),
         ("custom", "맞춤 포인트·특약", "예: 전세자금대출·보증보험 가능 여부 사전 확인"),
-        ("order", "상담·방문 문의", "예: 휴대폰 010-4108-3268 / 단지내상가 1207호"),
+        ("order", "상담·방문 문의", f"예: 휴대폰 {_PHONE} / 단지내상가 1207호"),
     ],
 )
 

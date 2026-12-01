@@ -14,6 +14,7 @@ Flet은 화면을 다시 그릴 때마다 `repo.get_campaign()`을 새로 읽어
 """
 from __future__ import annotations
 
+import logging
 import os
 import time
 from pathlib import Path
@@ -873,7 +874,7 @@ def _build_campaign_editor(
                     generate_button.update()
                     gen_status.update()
                 except Exception:  # noqa: BLE001 — 화면을 떠났으면 무시
-                    pass
+                    logging.getLogger(__name__).debug("flet_app/views/workbench_view.py:875 오류를 무시하고 계속합니다", exc_info=True)
                 return
             summary = "✅ 만들었습니다: " + ", ".join(made["made"]) + "".join(f"\n· {n}" for n in made["notes"])
             if state is not None:   # 화면을 다시 그려도(또는 다른 메뉴에 갔다 와도) 완료 안내가 남게
@@ -885,7 +886,7 @@ def _build_campaign_editor(
                 gen_spinner.update()
                 gen_status.update()
             except Exception:  # noqa: BLE001 — 그사이 다른 메뉴로 갔으면 화면이 없다
-                pass
+                logging.getLogger(__name__).debug("flet_app/views/workbench_view.py:887 오류를 무시하고 계속합니다", exc_info=True)
             # 성공 경로에서는 버튼을 다시 활성화하지 않는다(비활성 상태 그대로
             # 둔다) — 곧바로 reload()가 이 버튼 자체를 새로 만든 것으로
             # 통째로 갈아 끼우므로, 여기서 활성화했다가 아래 sleep 동안

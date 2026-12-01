@@ -43,7 +43,7 @@ OSMU_UPDATE_GOLDEN=1 python -m pytest tests/test_golden_cards.py   # 디자인�
 
 데이터 폴더: 소스 실행 시 저장소 루트 `data/`가 있으면 그것, 아니면 `%APPDATA%\OSMU_BORAMEA`(Windows) ·
 `~/Library/Application Support/OSMU_BORAMEA`(macOS) (`core/db.py`의 `_default_data_dir`, `.env`의 `OSMU_DATA_DIR`이 우선).
-설치 폴더에는 쓰지 않습니다. 워크플로에는 아직 pytest 단계가 없습니다(빌드 전에 시험을 돌리지 않음).
+설치 폴더에는 쓰지 않습니다. 워크플로는 빌드 전에 `test` 잡(ubuntu, pytest)을 먼저 돌리고, 실패하면 빌드·Release가 막힙니다.
 
 ## 구조
 
@@ -70,12 +70,12 @@ OSMU_UPDATE_GOLDEN=1 python -m pytest tests/test_golden_cards.py   # 디자인�
 - `BRAND_COLORS["mint"]`는 샌드 베이지, `_ed_heart`는 마름모를 그립니다.
 - `cards/layout_onjaram.py`·레이아웃 `oj`·디자인 id `onjaram-warm`/`onjaram-trust`는 '보라매 클래식'(이전 디자인)입니다.
 - 태그 제외 목록 `STALE_TAGS`(`core/blog_feed.py`·`ai_workers/naver_hashtag_writer.py`)는 비워 두었습니다(온자람 값 삭제).
-  이 블로그에서 뺄 태그가 생기면 두 곳에 넣습니다. `blog_feed._STOP`·`blog_insight.longtail_seeds`에는 아직 "온자람"·"창원"·"심리상담"이
-  남아 있습니다(이 블로그 글에는 나오지 않는 말이라 동작에는 영향 없음).
+  이 블로그에서 뺄 태그가 생기면 두 곳에 넣습니다. `blog_feed._STOP`·`blog_insight.longtail_seeds`의 온자람 값은 지웠습니다.
 - 시험(`tests/`)의 견본 문구는 대부분 상담 문장 그대로입니다(동작 시험에는 지장 없음).
-- 코드 주석의 가발·키노피스 예시(약 17개 파일), `core/db.py` 머리말의 Streamlit·Supabase 설명도 옛것입니다.
+- 코드 주석의 가발·키노피스 예시와 Streamlit·Supabase 언급이 아직 여러 파일에 남아 있습니다(`core/db.py` 머리말은 고침. 동작에는 영향 없음).
 - 이전 디자인(`oj`·`tri` 등)의 레이아웃 코드에는 색상 코드가 아직 직접 들어 있습니다(지금 쓰는 `ed`·`rp`·쇼츠는 토큰으로 옮김).
-- `ai_workers/guardrail.py` 감사 프롬프트와 `ai_workers/factsheet.py` 예시에 사무소 이름·전화번호가 직접 들어 있습니다.
+- 휴대폰·이메일은 `core/brand_seed.py`의 `PHONE`·`EMAIL` 한 곳에서만 정하고 나머지(`guardrail`·`factsheet`·`cards/preview`)는 그 값을 읽습니다. 사무소 이름·주소는 `guardrail.py` 감사 프롬프트에 아직 직접 들어 있습니다.
+- 오류를 삼키던 `except Exception: pass`는 로그로 남깁니다(`<데이터 폴더>/osmu.log`, 기본 WARNING 이상, `OSMU_DEBUG=1`이면 debug까지). SQL 식별자는 `core.db.ident()`로 검사해서 씁니다.
 
 ## 기능 (코드·시험 완료, 표시가 없으면 로컬 검증은 아래 목록 참고)
 
@@ -157,5 +157,5 @@ OSMU_UPDATE_GOLDEN=1 python -m pytest tests/test_golden_cards.py   # 디자인�
 
 - 디자인: 세부 글자 크기·칸 간격까지 토큰으로 옮기기, 머리말 문구를 브랜드 킷 화면에서 고칠 수 있게 하기(지금은 `brand_seed.py`),
   단어 단위 자막(음성 인식 엔진 도입 여부 결정 필요).
-- 정리: 위 '이름과 내용이 다른 곳'의 잔재, 쓰지 않는 이전 레이아웃·키네틱 쇼츠 코드, 워크플로에 pytest 단계 추가.
+- 정리: 위 '이름과 내용이 다른 곳'의 잔재, 쓰지 않는 이전 레이아웃·키네틱 쇼츠 코드.
 - 통합 점검(실제 앱 화면·Windows 빌드), 당근 채널(2차), 뉴스 큐레이션(2차).

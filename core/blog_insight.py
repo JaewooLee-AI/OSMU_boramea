@@ -67,7 +67,7 @@ def longtail_seeds(brand_kit: Optional[dict], posts: List[Dict], limit: int = 20
     out, seen = [], set()
     for s in seeds:
         key = s.replace(" ", "")
-        if s and key not in seen and key not in ("온자람", "탑공인중개사", "보라매탑부동산"):
+        if s and key not in seen and key not in ("탑공인중개사", "보라매탑부동산"):
             seen.add(key)
             out.append(s)
     return out[:limit]

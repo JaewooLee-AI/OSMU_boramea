@@ -20,6 +20,7 @@ from cards.images import PHOTO_TYPES
 from cards.paths import DATA_DIR
 from cards.schema import CardSlide, EditableStoryboard, MediaAsset
 from core import repo
+from core.brand_seed import PHONE
 
 PREVIEW_DIR = os.path.join(DATA_DIR, "previews")
 _VERSION = "v3"   # 샘플 문구나 그리는 방식을 바꾸면 올려서 캐시를 버린다
@@ -35,7 +36,7 @@ _SAMPLES: Dict[str, Dict[str, str]] = {
     "quote": {"h": "최고의 인연이자 가장 든든한 파트너", "b": "정확한 권리분석과 현장 정보로 고객의 소중한 결정을 함께합니다.", "t": "탑공인중개사사무소"},
     "big_number": {"h": "숫자로 보는 *보라매자이더포레스트*", "b": "", "t": "2021년 사용승인 완료", "v": "959세대", "l": "8개동 최고 38층 규모"},
     "comparison_table": {"h": "전세 vs 월세 *조건 비교*", "b": "", "t": "예산과 계획에 맞춘 선택"},
-    "event_info": {"h": "단지 투어 및 *맞춤 상담* 안내", "b": "위치: 단지내상가 1207호\n시간: 사전 예약 우선 상담\n문의: 010-4108-3268", "t": "방문 전 연락 주시면 편합니다"},
+    "event_info": {"h": "단지 투어 및 *맞춤 상담* 안내", "b": "위치: 단지내상가 1207호\n시간: 사전 예약 우선 상담\n문의: " + PHONE, "t": "방문 전 연락 주시면 편합니다"},
     "call_to_action": {"h": "신대방동 매물 상담이 필요하시다면", "b": "단지내상가 1207호 탑공인중개사사무소로 편하게 문의해 주세요.", "t": "상담 문의"},
     "single": {"h": "신대방동 *생활 입지* 한 장 요약", "b": "7호선·신림선 더블 역세권과 보라매공원 녹지를 가까이 누리는 주거 단지입니다.", "t": "탑공인중개사사무소"},
 }

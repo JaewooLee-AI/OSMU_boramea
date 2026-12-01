@@ -36,7 +36,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from core import crypto_utils, repo
-from core.db import ASSETS_DIR, DATA_DIR, DB_PATH, DEFAULT_KIT_NAME, dumps, get_conn
+from core.db import ASSETS_DIR, DATA_DIR, DB_PATH, DEFAULT_KIT_NAME, dumps, get_conn, ident
 
 FORMAT = "osmu-boramea-transfer"
 # 같은 엔진을 쓰는 다른 앱이 만든 파일 — 형식은 비슷하지만 다른 회사의 데이터다.
@@ -308,7 +308,7 @@ def _import_work(conn, work: dict) -> str:
                 if moved:
                     slide["qr_image"] = moved
         encoded = repo._encode(row, repo._CAMPAIGN_JSON_COLS, ())
-        cols = list(encoded)
+        cols = [ident(c) for c in encoded]
         conn.execute(f"insert into campaigns ({', '.join(cols)}) values ({', '.join('?' * len(cols))})", tuple(encoded.values()))
         added += 1
 
@@ -577,9 +577,9 @@ def _import_kits(conn, kits: List[dict]) -> str:
 def _update_single_row(conn, table: str, values: Dict[str, Any]) -> None:
     if not values:
         return
-    assignments = ", ".join(f"{k} = ?" for k in values)
-    conn.execute(f"insert or ignore into {table} (id) values (1)")
-    conn.execute(f"update {table} set {assignments}, updated_at = datetime('now') where id = 1", tuple(values.values()))
+    assignments = ", ".join(f"{ident(k)} = ?" for k in values)
+    conn.execute(f"insert or ignore into {ident(table)} (id) values (1)")
+    conn.execute(f"update {ident(table)} set {assignments}, updated_at = datetime('now') where id = 1", tuple(values.values()))
 
 
 def _set_state(conn, values: Dict[str, Any], part: str) -> None:

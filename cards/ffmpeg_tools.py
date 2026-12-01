@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -133,6 +134,6 @@ def extract_frame(video_path: str, time_sec: Optional[float] = None) -> Optional
                 with open(out, "rb") as f:
                     return f.read()
     except Exception:  # noqa: BLE001
-        pass
+        logging.getLogger(__name__).warning("cards/ffmpeg_tools.py:135 오류를 무시하고 계속합니다", exc_info=True)
     return None
 

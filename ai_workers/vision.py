@@ -38,6 +38,7 @@ saved into `usage_log`, so ⚙️ Settings can show the actual effect.
 """
 from __future__ import annotations
 
+import logging
 import base64
 import io
 import json
@@ -378,7 +379,7 @@ def describe_images(
                 - estimate_image_tokens(vendor, width, height),
             )
         except Exception:
-            pass
+            logging.getLogger(__name__).warning("ai_workers/vision.py:380 오류를 무시하고 계속합니다", exc_info=True)
 
         pending.append((rel_path, prepared, width, height))
 
