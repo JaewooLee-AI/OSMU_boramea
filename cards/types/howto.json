@@ -1,0 +1,53 @@
+{
+ "id": "howto",
+ "name": "단계별 안내형 (임장·계약 절차)",
+ "status": "available",
+ "desc": "상담·임장·계약 절차를 Step 1, 2, 3 순서로 안내",
+ "fit": "매수·임대차 진행 절차, 전세자금대출·잔금 체크 순서 안내 원고",
+ "template": "【안내 제목 한 줄 — 예: 안전한 전세 계약, 이렇게 진행하세요】\n1단계: 【…】\n2단계: 【…】\n3단계: 【…】\n문의: 【휴대폰·단지내상가 1207호 방문 예약】",
+ "tips": [
+  "단계는 3~5개",
+  "수수료·금리·조건은 원문과 공식 기준에 있는 것만 쓰세요"
+ ],
+ "count": {
+  "min": 3,
+  "max": 6,
+  "default": 4
+ },
+ "sequence": [
+  {
+   "archetype": "cover",
+   "hint": "절차를 알려 주는 제목"
+  },
+  {
+   "archetype": "steps",
+   "hint": "전체 절차 요약(번호 단계)"
+  },
+  {
+   "archetype": "body",
+   "repeat": true,
+   "hint": "단계별 자세한 설명"
+  },
+  {
+   "archetype": "call_to_action"
+  }
+ ],
+ "layout_default": "report",
+ "llm_structure": "1장 cover, steps 카드 1장(전체 단계 3~5개 요약), 필요하면 단계별 body, 마지막 call_to_action. 가격·금리·기간 등 원문에 없는 숫자는 만들지 말 것",
+ "fit_check": {
+  "need_any": [
+   "1단계",
+   "2단계",
+   "절차",
+   "순서",
+   "계약",
+   "먼저",
+   "다음"
+  ],
+  "min_hits": 1
+ },
+ "shorts": {
+  "hook_from": 1,
+  "max_scenes": 5
+ }
+}

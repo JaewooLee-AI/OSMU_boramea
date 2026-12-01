@@ -1,0 +1,36 @@
+{
+ "id": "expert",
+ "name": "전문가 3단형 (제목 + 사진/영상 + 중개사·소속)",
+ "status": "available",
+ "desc": "위 제목, 가운데 단지/현장 사진·영상, 아래 탑공인중개사사무소 서명 — 부동산 브리핑 3단 구성",
+ "fit": "현장 영상·사진 한 장면을 중심으로 핵심 매물 포인트나 시장 인사이트를 전하는 원고",
+ "template": "【주제 한 줄 — 예: 보라매자이더포레스트 실거주 핵심 3가지】\n핵심 1: 【…】\n핵심 2: 【…】\n핵심 3: 【…】\n브리핑: 【탑공인중개사사무소 · 김지연 대표】",
+ "tips": [
+  "가운데 사진·영상을 직접 올리면 AI 이미지 비용이 들지 않습니다",
+  "중개사 이름·등록번호·조건은 확인된 실제 정보만 입력하세요"
+ ],
+ "count": {
+  "min": 2,
+  "max": 5,
+  "default": 3
+ },
+ "sequence": [
+  {
+   "archetype": "cover",
+   "hint": "주제 제목 + 브리핑 주체(takeaway에 소속·이름)"
+  },
+  {
+   "archetype": "steps",
+   "hint": "핵심 3가지"
+  },
+  {
+   "archetype": "call_to_action"
+  }
+ ],
+ "layout_default": "report",
+ "llm_structure": "1장 cover(takeaway에 소속·이름이 있으면 그대로), steps 카드(핵심 3가지), 마지막 call_to_action. 원문에 없는 수치·자격은 만들지 말 것",
+ "shorts": {
+  "hook_from": 1,
+  "max_scenes": 4
+ }
+}

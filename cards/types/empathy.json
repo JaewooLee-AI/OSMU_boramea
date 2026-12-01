@@ -1,0 +1,61 @@
+{
+ "id": "empathy",
+ "name": "생활권·실거주 브리핑형",
+ "status": "available",
+ "desc": "수요자 고민 공감 → 생활권 체크 → 입지 이유 → 임장 팁 → 상담 안내",
+ "fit": "매수·전월세 수요자의 고민에 맞춰 단지·입지 장점을 풀어 설명하는 원고",
+ "template": "【수요자의 고민을 담은 제목 한 줄】\n상황: 【집을 구하며 자주 겪는 고민 1~2문장】\n입지 포인트: 【교통·공원·단지 인프라 설명】\n임장 팁: 【방문 시 확인할 1~3가지】",
+ "tips": [
+  "특정 세대·소유자의 개인정보(동·호수 상세 등)는 쓰지 않습니다",
+  "가격 상승 확정·수익률 보장 표현은 금지입니다",
+  "체크 항목은 실거주·생활 편의 위주로 작성합니다"
+ ],
+ "count": {
+  "min": 5,
+  "max": 8,
+  "default": 6
+ },
+ "sequence": [
+  {
+   "archetype": "cover",
+   "hint": "공감형·질문형 헤드라인"
+  },
+  {
+   "archetype": "body",
+   "hint": "공감: 집을 구할 때의 실제 고민"
+  },
+  {
+   "archetype": "checklist",
+   "hint": "이런 조건을 찾으시나요? 핵심 체크 3~4가지"
+  },
+  {
+   "archetype": "body",
+   "hint": "입지 포인트: 교통·생활권·단지 설명"
+  },
+  {
+   "archetype": "steps",
+   "hint": "현장 임장·상담 시 확인할 3가지"
+  },
+  {
+   "archetype": "call_to_action"
+  }
+ ],
+ "layout_default": "editorial",
+ "llm_structure": "1장 cover(질문형), 수요자 고민 body 1장, 핵심 조건 checklist 1장(3~4개), 입지 포인트 body 1장, 임장 팁 steps 1장, 마지막 call_to_action. body 카드의 본문은 2~4줄로 구체적으로 쓰고, 원문에 없는 호가·수익률은 만들지 말 것",
+ "fit_check": {
+  "need_any": [
+   "전세",
+   "매매",
+   "입지",
+   "생활",
+   "단지",
+   "고민",
+   "마음"
+  ],
+  "min_hits": 1
+ },
+ "shorts": {
+  "hook_from": 1,
+  "max_scenes": 6
+ }
+}
