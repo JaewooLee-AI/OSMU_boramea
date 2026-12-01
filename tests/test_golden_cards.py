@@ -11,6 +11,7 @@
 """
 import asyncio
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,11 @@ def _compare(name: str, sheet: Image.Image, labels, tmp_path):
     if UPDATE:
         GOLDEN.mkdir(exist_ok=True)
         sheet.save(target, optimize=True)
+        return
+    # 기준 그림은 macOS에서 만들었고 글꼴(시스템 글꼴 대체 글자 포함)이 OS마다 달라 다른 OS에서는 픽셀 비교가
+    # 맞지 않는다(리눅스 CI에서 확인됨). 글자 잘림 점검은 어디서나 돌고, 픽셀 비교는 macOS이거나
+    # OSMU_GOLDEN_STRICT=1일 때만 한다.
+    if sys.platform != "darwin" and os.environ.get("OSMU_GOLDEN_STRICT") != "1":
         return
     assert target.exists(), f"기준 그림이 없습니다: {target} — OSMU_UPDATE_GOLDEN=1 로 만드세요"
     gold = Image.open(target).convert("RGB")
