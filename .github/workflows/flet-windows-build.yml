@@ -54,9 +54,11 @@ jobs:
   # 설치 파일이 Release로 나가지 않는다. LLM·네트워크·실제 데이터 폴더는 쓰지 않는 시험이라
   # API 키가 필요 없다(임시 폴더 사용). 기준 그림의 픽셀 비교는 macOS에서만 한다(글꼴이 OS마다 달라 리눅스에서는
   # 어긋남을 확인). 리눅스에서는 글자 잘림 점검과 나머지 시험만 돈다.
+  # 동영상 합성 시험(FFmpeg 실제 실행)이 늘어 로컬 macOS에서도 7분 남짓 걸린다. 러너는 더 느릴 수 있어 30분으로 둔다.
+  # flet은 requirements.txt에서 빌드와 같은 1.0.2로 고정돼 있어 시험도 같은 판으로 돈다.
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -75,7 +77,7 @@ jobs:
           pip install -r requirements.txt pytest
 
       - name: Run tests
-        run: python -m pytest tests -q
+        run: python -m pytest tests -q --durations=10
 
   build:
     needs: test

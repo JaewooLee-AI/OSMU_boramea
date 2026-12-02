@@ -154,31 +154,31 @@ def test_edit_card_style_applies_to_one_card_or_all_and_rejects_bad_values(campa
     assert sb.card_slides[1].style == {} and sb.card_slides[0].style == {"body_scale": 1.2}
 
 
-def test_card_style_changes_the_rendered_picture(campaign):
+def test_card_style_changes_the_rendered_picture(campaign, tmp_path):
     import asyncio
     from PIL import Image, ImageChops
     from cards.card_renderer import CardNewsRendererService
     sb, _ = outputs.plan_for_campaign(campaign, type_id="howto", use_ai=False, count=3)
-    renderer = CardNewsRendererService(export_dir=str(os.path.join(os.path.dirname(__file__), "_style_tmp")))
+    renderer = CardNewsRendererService(export_dir=str(str(tmp_path / "_style_tmp")))
     try:
         base = Image.open(asyncio.run(renderer.render_slide(sb, 1))).convert("RGB").copy()
         sb.card_slides[1].style = {"bg": "#1B3A5C", "title_scale": 1.3}
         styled = Image.open(asyncio.run(renderer.render_slide(sb, 1))).convert("RGB").copy()
     finally:
         import shutil
-        shutil.rmtree(os.path.join(os.path.dirname(__file__), "_style_tmp"), ignore_errors=True)
+        shutil.rmtree(str(tmp_path / "_style_tmp"), ignore_errors=True)
     assert ImageChops.difference(base, styled).getbbox() is not None
     assert styled.getpixel((5, styled.height // 2)) == (0x1B, 0x3A, 0x5C)   # 배경이 실제로 바뀌었다(위 띠가 있는 디자인도 있어 가운데에서)
 
 
-def test_text_scale_also_works_on_non_3tier_designs_without_touching_small_labels(campaign):
+def test_text_scale_also_works_on_non_3tier_designs_without_touching_small_labels(campaign, tmp_path):
     import asyncio
     import shutil
     from PIL import Image, ImageChops
     from cards.card_renderer import CardNewsRendererService
     sb, _ = outputs.plan_for_campaign(campaign, type_id="event_notice", design_id="classic", use_ai=False, count=4)
     idx = next(i for i, c in enumerate(sb.card_slides) if c.slide_type == "event_info")
-    out = os.path.join(os.path.dirname(__file__), "_scale_tmp")
+    out = str(tmp_path / "_scale_tmp")
     try:
         r = CardNewsRendererService(export_dir=out)
         base = Image.open(asyncio.run(r.render_slide(sb, idx))).convert("RGB").copy()
@@ -191,7 +191,7 @@ def test_text_scale_also_works_on_non_3tier_designs_without_touching_small_label
     assert ImageChops.difference(base.crop(footer), big.crop(footer)).getbbox() is None  # 아래 연락처 줄(작은 글자)은 그대로
 
 
-def test_tri_designs_draw_event_and_table_cards_in_the_same_3_tier_look(campaign):
+def test_tri_designs_draw_event_and_table_cards_in_the_same_3_tier_look(campaign, tmp_path):
     import asyncio
     import shutil
     from PIL import Image
@@ -201,7 +201,7 @@ def test_tri_designs_draw_event_and_table_cards_in_the_same_3_tier_look(campaign
     sb.card_slides[1].body_content = "일시: 11월 25일\n장소: 센터 1층\n대상: 누구나"
     sb.card_slides[2].slide_type = "comparison_table"
     sb.card_slides[2].comparison_table = {"항목": ["혼자", "함께"], "부담": ["큼", "나눠짐"]}
-    out = os.path.join(os.path.dirname(__file__), "_tri_tmp")
+    out = str(tmp_path / "_tri_tmp")
     try:
         r = CardNewsRendererService(export_dir=out)
         for i in (1, 2):
@@ -212,12 +212,12 @@ def test_tri_designs_draw_event_and_table_cards_in_the_same_3_tier_look(campaign
         shutil.rmtree(out, ignore_errors=True)
 
 
-def test_card_size_changes_height_only_for_3_tier_designs_and_not_for_shorts_frames(campaign):
+def test_card_size_changes_height_only_for_3_tier_designs_and_not_for_shorts_frames(campaign, tmp_path):
     import asyncio
     import shutil
     from PIL import Image
     from cards.card_renderer import CardNewsRendererService
-    out = os.path.join(os.path.dirname(__file__), "_size_tmp")
+    out = str(tmp_path / "_size_tmp")
     try:
         sizes = {}
         for design, aspect in (("tri-2-5-3", "3:4"), ("tri-2-5-3", "9:16"), ("tri-2-5-3", "1:1"), ("classic", "9:16")):

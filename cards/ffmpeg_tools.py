@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import sys
-from typing import Optional
+from typing import Optional, Tuple
 
 from cards.paths import CARDS_DIR, DATA_DIR
 
@@ -96,10 +96,18 @@ def h264_args(quality: str = "good", speed: str = "medium") -> list:
     return ["-c:v", enc, "-b:v", "8M" if quality == "high" else "6M"]
 
 
+_duration_cache: dict = {}
+
+
 def probe_duration(path: str) -> float:
-    """미디어 파일의 길이(초)를 ffprobe로 조회한다. 실패하거나 FFmpeg가 없으면 0.0."""
+    """미디어 파일의 길이(초)를 ffprobe로 조회한다. 실패하거나 FFmpeg가 없으면 0.0.
+    같은 파일(경로·크기·수정 시각)은 한 번만 묻는다 — 화면을 다시 그릴 때마다 영상마다 ffprobe를 띄우지 않게."""
     if not path or not os.path.isfile(path) or not available():
         return 0.0
+    st = os.stat(path)
+    key = (os.path.abspath(path), st.st_size, int(st.st_mtime))
+    if key in _duration_cache:
+        return _duration_cache[key]
     try:
         import subprocess
         res = subprocess.run(
@@ -107,9 +115,34 @@ def probe_duration(path: str) -> float:
              "-of", "default=noprint_wrappers=1:nokey=1", path],
             capture_output=True, text=True, timeout=15, **no_window(),
         )
-        return max(0.0, float((res.stdout or "").strip()))
+        dur = max(0.0, float((res.stdout or "").strip()))
     except Exception:  # noqa: BLE001
         return 0.0
+    if dur > 0:
+        _duration_cache[key] = dur
+    return dur
+
+
+def probe_size(path: str) -> Tuple[int, int]:
+    """미디어의 화면 크기(가로, 세로). 휴대폰 영상의 회전 표시(90·270도)는 반영한다. 실패하면 (0, 0)."""
+    if not path or not os.path.isfile(path) or not available():
+        return (0, 0)
+    try:
+        import json
+        import subprocess
+        res = subprocess.run([ffprobe(), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                              "stream=width,height:stream_tags=rotate:stream_side_data=rotation", "-of", "json", path],
+                             capture_output=True, text=True, timeout=15, **no_window())
+        st = (json.loads(res.stdout or "{}").get("streams") or [{}])[0]
+        w, h = int(st.get("width") or 0), int(st.get("height") or 0)
+        rot = (st.get("tags") or {}).get("rotate")
+        for sd in st.get("side_data_list") or []:
+            rot = sd.get("rotation", rot)
+        if rot is not None and abs(int(float(rot))) % 180 == 90:
+            w, h = h, w
+        return (w, h)
+    except Exception:  # noqa: BLE001
+        return (0, 0)
 
 
 def extract_frame(video_path: str, time_sec: Optional[float] = None) -> Optional[bytes]:
@@ -134,6 +167,6 @@ def extract_frame(video_path: str, time_sec: Optional[float] = None) -> Optional
                 with open(out, "rb") as f:
                     return f.read()
     except Exception:  # noqa: BLE001
-        logging.getLogger(__name__).warning("cards/ffmpeg_tools.py:135 오류를 무시하고 계속합니다", exc_info=True)
+        logging.getLogger(__name__).warning("cards/ffmpeg_tools.py 오류를 무시하고 계속합니다", exc_info=True)
     return None
 

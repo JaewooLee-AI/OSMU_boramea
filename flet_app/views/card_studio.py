@@ -84,41 +84,26 @@ def move_to_card_only(campaign_id: str, paths: list[str]) -> int:
     return len(moved)
 
 
-_VIDEO_EXTS = {".mp4", ".mov", ".webm", ".m4v"}
-
-
 def _assets_of(campaign: dict) -> list[MediaAsset]:
-    """글에 올려 둔 사진·영상(블로그 + 카드 전용) → 카드·쇼츠에 쓸 에셋."""
+    """글에 올려 둔 사진·동영상(블로그 + 카드 전용) → 카드·쇼츠에 쓸 에셋. 동영상은 쇼츠 장면에서만 고른다."""
     out = []
     for i, rel in enumerate(card_photo_list(campaign), 1):
         path = str(storage.abs_path(rel))
         if os.path.exists(path):
-            kind = "video" if os.path.splitext(rel)[1].lower() in _VIDEO_EXTS else "image"
+            kind = "video" if storage.is_video(rel) else "image"
             dur = ffmpeg_tools.probe_duration(path) if kind == "video" else 0.0
-            row = repo.find_asset_by_rel_path(rel)
-            orig_name = (row or {}).get("filename") or os.path.basename(rel)
-            out.append(MediaAsset(id=f"A{i}", kind=kind, path=path, duration=dur, original_name=orig_name))
+            name = (repo.find_asset_by_rel_path(rel) or {}).get("filename") if kind == "video" else ""
+            out.append(MediaAsset(id=f"A{i}", kind=kind, path=path, duration=dur, original_name=name or os.path.basename(rel)))
     return out
 
 
 def sync_assets(sb: EditableStoryboard, campaign: dict) -> None:
-    """글에 올려 둔 사진·영상 목록과 스토리보드의 '내 미디어'를 맞춥니다. 같은 파일은 번호(A1…)를 유지하고, 새 파일은 추가하고,
-    지워진 파일을 쓰던 카드는 비웁니다. 카드에 이미 고른 미디어·AI 이미지는 건드리지 않습니다."""
+    """글에 올려 둔 사진 목록과 스토리보드의 '내 사진'을 맞춥니다. 같은 파일은 번호(A1…)를 유지하고, 새 사진은 추가하고,
+    지워진 사진을 쓰던 카드는 비웁니다. 카드에 이미 고른 사진·AI 이미지는 건드리지 않습니다."""
     current = {a.path: a for a in _assets_of(campaign)}
     known = {a.path: a for a in sb.assets if a.source == "user"}
     used = {int(a.id[1:]) for a in sb.assets if a.id.startswith("A") and a.id[1:].isdigit()}
-    keep = []
-    for a in sb.assets:
-        if a.source != "user":
-            keep.append(a)
-        elif a.path in current:
-            cur_a = current[a.path]
-            upd = {}
-            if a.kind == "video" and a.duration <= 0 and cur_a.duration > 0:
-                upd["duration"] = cur_a.duration
-            if cur_a.original_name and (not a.original_name or a.original_name == os.path.basename(a.path)):
-                upd["original_name"] = cur_a.original_name
-            keep.append(a.model_copy(update=upd) if upd else a)
+    keep = [a for a in sb.assets if a.source != "user" or a.path in current]
     for path, asset in current.items():
         if path in known:
             continue
@@ -136,12 +121,9 @@ def sync_assets(sb: EditableStoryboard, campaign: dict) -> None:
 
 
 def _asset_label(asset: MediaAsset) -> str:
-    if asset.source == "user":
-        kind = "🎬 영상" if asset.kind == "video" else "📷 내 사진"
-    else:
-        kind = "🎨 AI 이미지"
-    dur_txt = f" ({asset.duration:.0f}초)" if asset.kind == "video" and asset.duration > 0 else ""
-    return f"{kind} {asset.id}{dur_txt}" + (f" · {asset.original_name}" if asset.original_name else "")
+    kind = ("내 동영상" if asset.kind == "video" else "내 사진") if asset.source == "user" else "AI 이미지"
+    dur = f" ({asset.duration:.0f}초)" if asset.kind == "video" and asset.duration > 0 else ""
+    return f"{kind} {asset.id}{dur}" + (f" · {asset.original_name}" if asset.original_name else "")
 
 
 def load_storyboard(campaign: dict) -> EditableStoryboard | None:
@@ -341,7 +323,7 @@ def build_card_tab(page: ft.Page, campaign: dict, scale: float, reload=None) -> 
     async def on_pick_photos(e: ft.Event) -> None:
         files = await ft.FilePicker().pick_files(
             allow_multiple=True, with_data=True, file_type=ft.FilePickerFileType.CUSTOM,
-            allowed_extensions=["jpg", "jpeg", "png", "webp", "mp4", "mov", "webm", "m4v"],
+            allowed_extensions=["jpg", "jpeg", "png", "webp"],
         )
         if not files:
             return
@@ -618,7 +600,7 @@ def build_card_tab(page: ft.Page, campaign: dict, scale: float, reload=None) -> 
                    spacing=8, wrap=True),
             type_hint,
             ft.Row([ai_switch, ft.TextButton("이 종류의 작성 틀 넣기", on_click=template_button_click)], wrap=True),
-            ft.Row([mode_dd, ft.OutlinedButton("사진·영상 올리기", icon=ft.Icons.ADD_PHOTO_ALTERNATE, on_click=on_pick_photos), photo_note],
+            ft.Row([mode_dd, ft.OutlinedButton("사진 올리기", icon=ft.Icons.ADD_PHOTO_ALTERNATE, on_click=on_pick_photos), photo_note],
                    spacing=8, wrap=True),
             source_field,
             ft.Row([ft.FilledButton("카드 기획하기", icon=ft.Icons.AUTO_AWESOME, on_click=on_plan), spinner, status], spacing=10),

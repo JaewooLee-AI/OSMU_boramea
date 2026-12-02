@@ -11,10 +11,11 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 from cards.schema import ShortsScene, EditableStoryboard, MediaAsset
 from cards.fonts import korean_font, display_font, wrap_text_px, text_height
 from cards import brand as bk
-from cards import ffmpeg_tools, shorts_ed, shorts_script
+from cards import ffmpeg_tools, shorts_ed, shorts_script, shorts_typo
 from cards import tokens as T
 from cards.card_renderer import _rgb
 SCENE_GAP = 0.3  # 씬 사이 호흡(초)
+END_HOLD = 1.5   # 3단·카드 디자인 쇼츠: 마지막 내레이션이 끝난 뒤 완성된 끝 화면(상담 안내)을 더 보여 주는 시간(초)
 
 
 @dataclass
@@ -30,6 +31,10 @@ class ShortsOptions:
     video_scope: str = "none"           # none | opening | key2 | all  (AI 영상화 범위)
     video_mode: str = "image"           # image(사진 움직이기) | link(다음 장면 사진까지 이어서)
     video_overrides: Optional[Dict[int, MediaAsset]] = None  # {장면 인덱스: AI 동영상} — 해당 장면 배경만 교체
+    video_speed: str = "auto"           # 동영상 재생 속도: auto(올린 영상이 쇼츠보다 짧으면 천천히, 최대 0.5배 — 그래도 모자라면 반복) | 0.5 | 0.75 | 1 | 1.5 | 2
+    video_layout: str = "typo"          # (에디토리얼·리포트) typo(글자 중심: 카드 내용을 화면에 담고 장면 시작에만 글자가 움직임, 자막을 음성에 맞추지 않음 — shorts_typo) | band(위 띠 제목 + 가운데 영상 창 + 아래 띠 자막·내용 — 영상 전체가 보이고 양옆은 흐린 배경) | full(영상 전체 화면, 위에 글자) | card(예전 카드 모양: 사진 칸)
+    music: str = ""                     # 배경 음악 id(cards.bgm: 'app:파일'·'user:파일') — 비우면 음악 없음
+    music_volume: str = "mid"           # low | mid | high — 말할 때는 자동으로 더 줄어듦
     media_overrides: Optional[Dict[int, Any]] = None  # (에디토리얼) {장면 인덱스: shorts_ed.SceneMedia} — 사진 칸에 이미지 두 장·영상 클립 등을 직접 지정
 
 
@@ -71,6 +76,7 @@ class ShortsRendererService:
         ffmpeg_tools.require()
 
         self.last_warnings = []
+        self.last_notes = []           # 알림(경고가 아닌 안내): 예) 동영상을 0.6배 속도로 재생했습니다
         self.options = options or ShortsOptions()
         try:
             self.kit = bk.load_kit(storyboard.brand_id) if storyboard.brand_id else bk.active_kit()
@@ -135,11 +141,24 @@ class ShortsRendererService:
         shutil.rmtree(work_dir, ignore_errors=True)
         os.makedirs(work_dir)
         try:
+            design = design_templates.get(storyboard.design_id)
+            typo = design_templates.native_shorts(design.layout) and self.options.video_layout == shorts_typo.LAYOUT
+            min_durs, max_pad = None, None
+            if typo:
+                # 글자 중심 모양: 화면 글자를 다 읽을 시간이 음성보다 길면 그 장면을 늘린다(음성 뒤에 쉼을 둠)
+                min_durs = []
+                for sc in scenes:
+                    sl = self._slide_of(storyboard, sc)
+                    min_durs.append(shorts_typo.read_seconds(self._typo_content(storyboard, sl), self.options.text_motion != "none")
+                                    if shorts_ed.uses_full(sl.slide_type) else 0.0)
+                max_pad = shorts_typo.PAD_MAX
             await progress(0.1, "씬별 한국어 내레이션 음성 합성 중...")
-            timeline, total = await self._synthesize_scenes(scenes, work_dir, audio_path, storyboard.tone_and_manner or "")
+            timeline, total = await self._synthesize_scenes(scenes, work_dir, audio_path, storyboard.tone_and_manner or "", min_durs,
+                                                            max_pad=max_pad, end_hold=END_HOLD)
+            if typo and getattr(self, "_padded", 0.0) > 0.4:
+                self.last_notes.append(f"화면 글자를 읽을 시간을 위해 장면을 모두 {self._padded:.1f}초 늘렸습니다.")
 
             await progress(0.5, "3단 프레임 그리는 중...")
-            design = design_templates.get(storyboard.design_id)
             # 3단 디자인은 쇼츠용 3단 프레임으로, 그 밖의 디자인(온자람 등)은 카드를 그 디자인 그대로 9:16 화면 가운데 놓는다.
             card_mode = design.layout != "tri"
             tri_id = storyboard.design_id
@@ -160,7 +179,7 @@ class ShortsRendererService:
                 frames.FOLLOW_ASPECT = False
             motion = self.options.photo_motion
             text_motion = self.options.text_motion != "none"
-            use_trans = self.options.transition != "none" and len(timeline) > 1
+            use_trans = self.options.transition != "none" and len(timeline) > 1 and not typo     # 글자 중심 모양은 글자가 빠지는 움직임이 전환을 대신한다
             fps = self.FPS
             half = max(1, round(self.TRANSITION_SEC * fps / 2)) if use_trans else 0
             _, (m0, m1), _ = frames._tri_zones(design.ratio if design.layout == "tri" else [2, 5, 3])
@@ -169,6 +188,18 @@ class ShortsRendererService:
             ed_native = design_templates.native_shorts(design.layout)
             animated = motion != "none" or text_motion or use_trans or ed_native
             shown_cards: set = set()
+            auto_media: Dict[int, Any] = {}
+            if ed_native and self.options.video_layout in ("band", "full", shorts_typo.LAYOUT):
+                # 올린 동영상은 카드의 사진보다 먼저 쓴다: 직접 영상을 고른 장면만 빼고 모든 장면에 순서대로 이어 재생한다
+                ov = self.options.media_overrides or {}
+                explicit = {k: ((k in ov and ov[k].usable()) or bool(getattr(sc["scene"], "asset_id", None)
+                                and (storyboard.asset(sc["scene"].asset_id) is not None)
+                                and storyboard.asset(sc["scene"].asset_id).kind == "video"))
+                            for k, sc in enumerate(timeline)}
+                speed = shorts_ed.resolve_speed(self.options.video_speed, storyboard, total)
+                auto_media = shorts_ed.auto_video_media(storyboard, [it["end"] - it["start"] for it in timeline], explicit, speed)
+                if abs(speed - 1.0) > 0.001:
+                    self.last_notes.append(f"동영상을 {speed:g}배 속도로 재생했습니다.")
             listing, last, moved = [], None, 0
             seg_frames: List[Tuple[str, int]] = []
             n_scenes = len(timeline)
@@ -189,6 +220,80 @@ class ShortsRendererService:
                         )
                 stat_frames: List[str] = []
                 slide_n = storyboard.card_slides[idx]
+                if n in auto_media:
+                    media = auto_media[n]
+                elif media is not None and media.kind == "video" and self.options.video_layout in ("band", "full", shorts_typo.LAYOUT):
+                    media.speed = shorts_ed.resolve_speed(self.options.video_speed, storyboard, total)        # 직접 고른 영상에도 같은 속도
+                if typo and shorts_ed.uses_full(slide_n.slide_type):
+                    # 글자 중심 장면: 카드 내용을 화면에 담고(미디어가 없어도 됨) 프레임을 한 장씩 그린다
+                    dur = item["end"] - item["start"]
+                    n_frames = max(2, int(round(dur * fps)))
+                    seg = os.path.join(work_dir, f"seg_{n:02d}.mp4")
+                    if motion == "alternate":
+                        kind = "zoom_in" if n % 2 == 0 else "zoom_out"
+                    elif motion == "dynamic":
+                        kind = ("zoom_in", "pan", "zoom_out", "pan")[n % 4]
+                    else:
+                        kind = motion if motion in ("zoom_in", "zoom_out") else "none"
+                    m_use = media if (media is not None and media.usable()) else None
+                    content = self._typo_content(storyboard, slide_n)
+                    kw = dict(series=(getattr(storyboard.brand_elements, "series_label", "") or "").strip(),
+                              page=f"{n + 1:02d} / {n_scenes:02d}", last=(n == n_scenes - 1), animated=self.options.text_motion != "none",
+                              progress=(item["start"] / max(0.1, total), item["end"] / max(0.1, total)), motion=kind)
+                    pal = shorts_ed.full_palette(design)
+                    try:
+                        res = await asyncio.to_thread(shorts_typo.render_segment, seg, content, pal, m_use, n_frames, **kw)
+                        if m_use is not None and res["arrangement"] == "none":     # 크기를 읽지 못한 미디어(깨진 파일 등)
+                            self.last_warnings.append(f"{n + 1}번째 장면의 사진·동영상을 읽지 못해 글자만으로 만들었습니다.")
+                    except Exception as ex:  # noqa: BLE001 — 영상을 못 읽으면 그 영상의 한 장면(정지 사진)으로, 그래도 안 되면 미디어 없이
+                        logging.getLogger(__name__).warning(f"글자 중심 장면 실패: {ex}")
+                        still = None
+                        if m_use is not None and m_use.kind == "video":
+                            raw = await asyncio.to_thread(ffmpeg_tools.extract_frame, m_use.paths[0], m_use.clip_start)
+                            if raw:
+                                still = os.path.join(work_dir, f"tstill_{n:02d}.png")
+                                with open(still, "wb") as f:
+                                    f.write(raw)
+                        fallback = shorts_ed.SceneMedia("image", [still]) if still else None
+                        await asyncio.to_thread(shorts_typo.render_segment, seg, content, pal, fallback, n_frames, **kw)
+                        self.last_warnings.append(f"{n + 1}번째 장면의 동영상을 읽지 못해 " + ("그 영상의 한 장면(정지 사진)으로" if still else "글자만으로") + " 만들었습니다.")
+                    shown_cards.add(idx)
+                    moved += 1
+                    seg_frames.append((seg, n_frames))
+                    listing.append((seg, dur))
+                    last = seg
+                    continue
+                if (ed_native and self.options.video_layout in ("band", "full") and media is not None and media.usable()
+                        and shorts_ed.uses_full(slide_n.slide_type)):
+                    # 영상 중심 장면: 카드를 그리지 않고 미디어를 화면 전체에 깔아 합성한다
+                    dur = item["end"] - item["start"]
+                    b_f, e_f = round(item["start"] * fps), round(item["end"] * fps)
+                    lead = half if (use_trans and n > 0) else 0
+                    tail = half if (use_trans and n < n_scenes - 1) else 0
+                    n_frames = max(2, (e_f + tail) - (b_f - lead)) if use_trans else max(2, int(round(dur * fps)))
+                    if motion == "alternate":
+                        kind = "zoom_in" if n % 2 == 0 else "zoom_out"
+                    elif motion == "dynamic":
+                        kind = f"dyn{n % len(self.DYNAMIC_MOTIONS)}"
+                    else:
+                        kind = motion
+                    seg = os.path.join(work_dir, f"seg_{n:02d}.mp4")
+                    try:
+                        await self._full_scene_segment(design, storyboard, slide_n, scene, media, kind, n_frames, lead / fps, item["speech"],
+                                                       seg, work_dir, f"{n:02d}", already_shown=(idx in shown_cards) or not text_motion,
+                                                       pauses=await asyncio.to_thread(shorts_ed.detect_pauses, item.get("audio") or ""),
+                                                       progress=(item["start"] / max(0.1, total), item["end"] / max(0.1, total)),
+                                                       page=f"{n + 1:02d} / {n_scenes:02d}", layout=self.options.video_layout)
+                    except shorts_ed.FullSceneError as ex:
+                        self.last_warnings.append(f"{n + 1}번째 장면을 영상 중심 모양으로 만들지 못해({ex}) 카드 모양으로 만들었습니다.")
+                        media = None
+                    else:
+                        shown_cards.add(idx)
+                        moved += 1
+                        seg_frames.append((seg, n_frames))
+                        listing.append((seg, dur))
+                        last = seg
+                        continue
                 if (ed_native and text_motion and idx not in shown_cards and slide_n.slide_type == "big_number"
                         and self.NUMBER_RE.search(slide_n.stat_value or "")):
                     # 큰 숫자 올라가기: 숫자만 바꾼 카드를 몇 장 그려 숫자 칸만 잘라 둔다(마지막 값은 아래 본 그림이 맡는다)
@@ -273,7 +378,9 @@ class ShortsRendererService:
                 lines = []
                 for path, dur in listing:
                     lines += [f"file '{path.replace(chr(92), '/').replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'", f"duration {dur:.3f}"]
-                lines.append(f"file '{last.replace(chr(92), '/')}'")   # concat 규칙: 마지막 프레임을 한 번 더
+                if not animated:   # concat 규칙: 정지 그림은 마지막 그림을 한 번 더(마지막 duration이 지켜지게).
+                    # 장면마다 만든 동영상 조각(animated)에는 넣지 않는다 — 넣으면 마지막 장면 첫머리가 끝에 다시 붙어 그 화면으로 끝남
+                    lines.append(f"file '{last.replace(chr(92), '/')}'")
                 concat = os.path.join(work_dir, "frames.txt")
                 with open(concat, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines) + "\n")
@@ -533,6 +640,222 @@ class ShortsRendererService:
                 self.last_warnings.append(f"{int(tag) + 1}번째 장면의 사진 칸 움직임을 넣지 못해 정지 사진으로 만들었습니다.")
         await self._run(build(False), "에디토리얼 쇼츠 장면 생성 실패")
 
+    async def _full_scene_segment(self, design, storyboard, slide, scene: ShortsScene, media, motion: str, frames: int, t0: float,
+                                  speech: float, out: str, work_dir: str, tag: str, already_shown: bool = False,
+                                  pauses: Optional[List[float]] = None, progress: Optional[Tuple[float, float]] = None,
+                                  page: str = "", layout: str = "full") -> None:
+        """영상 위주 장면 하나 → `frames`장짜리 H.264 조각. layout:
+        band — 위 띠(시리즈 칩·쪽 번호·큰 제목) + 가운데 영상 창(영상 전체가 보이게 맞추고 같은 영상을 흐리게 키운 배경을 깔음) + 아래 띠(큰 자막.
+               정보 장면은 자막 대신 내용 패널).
+        full — 미디어를 화면 전체에 깔고 위에 어두운 그라데이션·칩·제목, 아래에 자막(정보 장면은 반투명 패널).
+        가로(정사각에 가까운 것 포함) 미디어는 full에서도 흐린 배경 위에 폭을 맞춰 가운데 둔다."""
+        W, H, fps = self.WIDTH, self.HEIGHT, self.FPS
+        band = layout == "band"
+        pal = shorts_ed.full_palette(design)
+        series = (getattr(getattr(storyboard, "brand_elements", None), "series_label", "") or "").strip()
+        seg_end = frames / fps
+        if media.kind == "video":
+            size = ffmpeg_tools.probe_size(media.paths[0])
+        else:
+            with Image.open(media.paths[0]) as im:
+                size = im.size
+        if band:
+            # 내용 맞춤 배치: 칩·머리말·제목·영상 창·요약 한 줄·(자막|패널)을 위에서부터 쌓고 남는 여백을 고르게 나눈다
+            items0 = shorts_script.list_items(slide)
+            lower_h = shorts_ed.band_lower_height(slide, items0)
+            is_info = shorts_ed.panel_count(slide, items0) > 0
+            plan = shorts_ed.band_plan(work_dir, tag, pal, W, H, self.ED_SAFE_TOP, series, page,
+                                       T.KICKERS.get(slide.slide_type, ""), slide.lead_headline,
+                                       "" if is_info else (slide.takeaway or ""), lower_h, size)
+            scrim, tp, tx, ty = plan["static"], plan["title"], 0, plan["title_y"]
+            win_h, region_top, region_bot = plan["win_h"], plan["lower_y"], plan["lower_y"] + lower_h
+            cap_y = plan["lower_y"] - 6
+        else:
+            scrim = shorts_ed.scrim_png(os.path.join(work_dir, f"scrim_{tag}.png"), pal, W, H, self.ED_SAFE_TOP, series, page)
+            tp, tx, ty = shorts_ed.full_title_png(os.path.join(work_dir, f"ftitle_{tag}.png"), slide.lead_headline, pal, W, self.ED_SAFE_TOP)
+            win_h, region_top, region_bot = H, None, None
+            cap_y = H - shorts_ed.FULL_BOTTOM_SAFE - shorts_ed.CAPTION_H
+        cap_colors = {"gold": pal["accent"], "solid": pal["band"], "cap_radius": pal["cap_radius"], "pad": pal["pad"]}
+        bar = shorts_ed.progress_png(os.path.join(work_dir, f"fprog_{tag}.png"), W, pal["accent"]) if progress else None
+        # 정보 장면(단계·체크·안내·상담·숫자)의 내용은 패널로 — 띠 모양은 아래 띠에, 전체 화면은 자막 바로 위에 쌓는다
+        items = shorts_script.list_items(slide)
+        phone = address = ""
+        if slide.slide_type == "call_to_action":
+            phone, address = self._cta_contact(storyboard, slide)
+        # 전체 화면 모양도 정보 장면은 자막을 빼고 패널을 맨 아래(자막 자리)에 둔다 — 같은 글이 두 번 나오지 않고 영상 가운데를 가리지 않는다
+        p_bottom = region_bot if band else H - shorts_ed.FULL_BOTTOM_SAFE - shorts_ed.PROGRESS_H - 14
+        panels = shorts_ed.panel_layers(slide, items, pal, W, p_bottom, work_dir, tag, phone, address, top=region_top)
+        listy = bool(panels) and slide.slide_type in shorts_ed.LIST_PANEL_TYPES
+        # 목록·안내 줄: 처음부터 모든 항목을 차분한 모양으로 보여 주고, 지금 읽는 항목만 강조 모양을 그 위에 얹는다
+        dim_all = (shorts_ed.merge_layers(os.path.join(work_dir, f"pdim_{tag}.png"),
+                                          shorts_ed.panel_layers(slide, items, pal, W, p_bottom, work_dir, tag, phone, address, top=region_top, state="dim"), W, H)
+                   if listy else None)
+        # 영상 창 위치를 먼저 정한다. 전체 화면 모양의 가로 미디어는 제목 바로 아래로 올리고(가운데에 띄우지 않음) 그 아래 자리를 내용에 쓴다
+        fit = band or shorts_ed.is_landscape(size)
+        info_layer = None          # (전체 화면) 자막과 함께 보이는 내용 패널
+        if band:
+            fw, fh = shorts_ed.fit_size(size, W, win_h)
+            fx, fy = (W - fw) // 2, (win_h - fh) // 2
+            radius = 0 if fw >= W - 2 else (int(pal["cap_radius"] * 0.6) if pal["cap_radius"] > 20 else 8)      # 창을 꽉 채우면 모서리를 깎지 않는다
+        else:
+            fw, fh = W, (shorts_ed.landscape_fit(size, W) if fit else H)
+            with Image.open(tp) as _t:
+                title_bottom = ty + _t.height
+            fx, fy = 0, (title_bottom + 34 if fit else 0)
+            radius = int(pal["cap_radius"] * 0.8)
+            if fit and not panels:
+                # 가로 영상 아래 빈 자리에 카드의 요약 한 줄·본문을 정리해 보여 준다. 내용이 자막 위 자리에 다 들어가면 자막과 함께,
+                # 길어서 안 들어가면 자막 자리까지 쓰고 자막을 뺀다(내레이션이 같은 문장을 읽으므로 패널이 자막을 대신한다)
+                top_y = fy + fh + 30
+                ipath = os.path.join(work_dir, f"finfo_{tag}.png")
+                body_lines = shorts_ed.card_body_lines(slide)
+                above = cap_y - 16 - top_y
+                made = shorts_ed.info_panel_png(ipath, pal, W, above, slide.takeaway or "", body_lines)
+                if made and made[2]:
+                    info_layer = (ipath, pal["pad"], top_y + max(0, above - made[1]) // 2)
+                else:
+                    made = shorts_ed.info_panel_png(ipath, pal, W, p_bottom - top_y, slide.takeaway or "", body_lines)
+                    if made:
+                        panels = [(ipath, pal["pad"], top_y + max(0, (p_bottom - top_y - made[1])) // 2)]
+        chunks = [] if panels else shorts_ed.caption_chunks(scene.narration_script, W - 2 * pal["pad"] - 64)   # 정보 장면은 패널이 자막을 대신한다
+        caps = [(shorts_ed.caption_png(text, os.path.join(work_dir, f"fcap_{tag}_{i}.png"), W, cap_colors), a, b)
+                for i, (text, (a, b)) in enumerate(zip(chunks, shorts_ed.caption_times(chunks, t0, speech, seg_end, pauses)))]
+        # 항목을 읽기 시작하는 시각 = 강조가 그 항목으로 옮겨 가는 시각
+        if len(panels) == len(items) and items:
+            row_at = shorts_ed.row_times_from_text(scene.narration_script, items, t0, speech, False)
+        else:
+            row_at = shorts_ed.row_times(len(panels), t0, speech, False)
+        if listy:
+            row_at = shorts_ed.snap_rows(row_at, pauses, t0)
+        win_y = plan["win_y"] if band else 0
+        base_png = plan["base"] if band else None
+
+        def build(m, mv) -> List[str]:
+            inputs, chains = [], []
+            pair = m.kind == "image_pair"
+            nxt = 0
+            if band:
+                inputs += ["-loop", "1", "-framerate", str(fps), "-i", base_png]
+                nxt = 1
+            if fit:
+                bm = shorts_ed.SceneMedia("video" if m.kind == "video" else "image", m.paths[:1], m.clip_start, m.speed)
+                inputs += shorts_ed.media_inputs(bm, fps)[0]
+                bg_idx, nxt = nxt, nxt + 1
+                spd = f"setpts=PTS/{m.speed:.4f}," if (m.kind == "video" and abs(m.speed - 1.0) > 0.001) else ""
+                chains.append(f"[{bg_idx}:v]{spd}fps={fps},scale={W}:{win_h}:force_original_aspect_ratio=increase,crop={W}:{win_h},boxblur=36:6,"
+                              f"eq=brightness=-0.10,setsar=1,trim=end_frame={frames},setpts=PTS-STARTPTS[bg]")
+                first = nxt
+                for args in shorts_ed.media_inputs(m, fps):
+                    inputs += args
+                nxt += 2 if pair else 1
+                parts, label = shorts_ed.media_chain(m, first, fw, fh, frames, fps, mv, over=1.5)
+                inputs += ["-loop", "1", "-framerate", str(fps), "-i",
+                           shorts_ed.mask_png(os.path.join(work_dir, f"fmask_{tag}.png"), fw, fh, radius)]
+                mask_idx, nxt = nxt, nxt + 1
+                chains += parts
+                chains.append(f"[{mask_idx}:v]format=gray[mk];[{label}]format=rgba[mr];[mr][mk]alphamerge[ma];"
+                              f"[bg][ma]overlay={fx}:{fy}:shortest=1[win]")
+                if band:
+                    chains.append(f"[0:v][win]overlay=0:{win_y}:shortest=1[c_m]")
+                    cur = "c_m"
+                else:
+                    cur = "win"
+            else:
+                for args in shorts_ed.media_inputs(m, fps):
+                    inputs += args
+                parts, label = shorts_ed.media_chain(m, 0, W, H, frames, fps, mv, over=1.5)
+                chains += parts
+                cur, nxt = label, (2 if pair else 1)
+            idx = nxt
+            inputs += ["-loop", "1", "-framerate", str(fps), "-i", scrim]
+            chains.append(f"[{cur}][{idx}:v]overlay=0:0:shortest=1[c_s]")
+            cur, idx = "c_s", idx + 1
+            inputs += ["-loop", "1", "-framerate", str(fps), "-i", tp]
+            if already_shown:
+                chains.append(f"[{cur}][{idx}:v]overlay={tx}:{ty}:shortest=1[c_t]")
+            else:        # 제목: 장면 시작에 위에서 살짝 내려오며 나타난다
+                d, px = shorts_ed.TITLE_FADE, shorts_ed.TITLE_DROP
+                chains.append(f"[{idx}:v]format=rgba,fade=t=in:st={t0:.3f}:d={d}:alpha=1[tt]")
+                chains.append(f"[{cur}][tt]overlay=x={tx}:y='{ty}-{px}*pow(clip(1-(t-{t0:.3f})/{d},0,1),3)':eval=frame:shortest=1[c_t]")
+            cur, idx = "c_t", idx + 1
+            if dim_all:      # 목록: 모든 항목을 처음부터 보여 주고(차분한 모양), 읽는 항목의 강조 모양만 그 구간에 얹는다
+                inputs += ["-loop", "1", "-framerate", str(fps), "-i", dim_all]
+                chains.append(f"[{cur}][{idx}:v]overlay=0:0:shortest=1[c_d]")
+                cur, idx = "c_d", idx + 1
+                for i, ((pp, px_, py_), at) in enumerate(zip(panels, row_at)):
+                    end = row_at[i + 1] if i + 1 < len(row_at) else seg_end + 1
+                    if end - at < 0.05:
+                        continue
+                    inputs += ["-loop", "1", "-framerate", str(fps), "-i", pp]
+                    chains.append(f"[{idx}:v]format=rgba,fade=t=in:st={at:.3f}:d={shorts_ed.HILITE_FADE}:alpha=1[r{i}]")
+                    chains.append(f"[{cur}][r{i}]overlay={px_}:{py_}:enable='between(t,{at:.3f},{end:.3f})':shortest=1[c_r{i}]")
+                    cur, idx = f"c_r{i}", idx + 1
+            else:            # 상담 안내·큰 숫자: 패널 하나를 처음부터 보여 준다
+                for i, (pp, px_, py_) in enumerate(panels):
+                    inputs += ["-loop", "1", "-framerate", str(fps), "-i", pp]
+                    chains.append(f"[{cur}][{idx}:v]overlay={px_}:{py_}:shortest=1[c_r{i}]")
+                    cur, idx = f"c_r{i}", idx + 1
+            if info_layer:
+                inputs += ["-loop", "1", "-framerate", str(fps), "-i", info_layer[0]]
+                chains.append(f"[{cur}][{idx}:v]overlay={info_layer[1]}:{info_layer[2]}:shortest=1[c_i]")
+                cur, idx = "c_i", idx + 1
+            for i, (cp, a, b) in enumerate(caps):
+                inputs += ["-loop", "1", "-framerate", str(fps), "-i", cp]
+                chains.append(f"[{idx}:v]format=rgba,fade=t=in:st={a:.3f}:d={shorts_ed.CAP_FADE}:alpha=1[k{i}]")
+                chains.append(f"[{cur}][k{i}]overlay=0:{cap_y}:enable='between(t,{a:.3f},{b:.3f})':shortest=1[c_k{i}]")
+                cur, idx = f"c_k{i}", idx + 1
+            if bar:
+                g0, g1 = progress
+                by = H - shorts_ed.FULL_BOTTOM_SAFE - shorts_ed.PROGRESS_H
+                inputs += ["-loop", "1", "-framerate", str(fps), "-i", bar]
+                chains.append(f"[{cur}][{idx}:v]overlay=x='-W+W*({g0:.4f}+{g1 - g0:.4f}*clip(t/{seg_end:.3f},0,1))':y={by}:eval=frame:shortest=1[c_p]")
+                cur, idx = "c_p", idx + 1
+            chains.append(f"[{cur}]setsar=1,format=yuv420p[v]")
+            return [ffmpeg_tools.ffmpeg(), "-y", "-v", "error", *inputs, "-filter_complex", ";".join(chains), "-map", "[v]",
+                    "-frames:v", str(frames), "-pix_fmt", "yuv420p", *ffmpeg_tools.h264_args("good", "veryfast"), "-r", str(fps), out]
+
+        mv = self._zone_motion_expr(motion, frames) if (motion != "none" and media.kind != "video") else None
+        try:
+            await self._run(build(media, mv), "영상 위주 장면 합성 실패")
+            return
+        except RuntimeError as ex:
+            if media.kind != "video":
+                raise shorts_ed.FullSceneError(str(ex)) from ex
+            logging.getLogger(__name__).warning(f"{ex} → 영상의 한 장면을 정지 사진으로 쓰고 다시 만듦")
+            self.last_warnings.append(f"{int(tag) + 1}번째 장면의 동영상을 합성하지 못해 그 영상의 한 장면(정지 사진)으로 만들었습니다.")
+        raw = await asyncio.to_thread(ffmpeg_tools.extract_frame, media.paths[0], media.clip_start)
+        if not raw:
+            raise shorts_ed.FullSceneError("동영상을 읽지 못했습니다")
+        still = os.path.join(work_dir, f"fstill_{tag}.png")
+        with open(still, "wb") as f:
+            f.write(raw)
+        try:
+            await self._run(build(shorts_ed.SceneMedia("image", [still]), None), "영상 위주 장면 합성 실패")
+        except RuntimeError as ex:
+            raise shorts_ed.FullSceneError(str(ex)) from ex
+
+    @staticmethod
+    def _slide_of(storyboard, scene):
+        source = (scene.source_cards or [1])[0]
+        return storyboard.card_slides[max(0, min(source, len(storyboard.card_slides)) - 1)]
+
+    def _cta_contact(self, storyboard, slide) -> Tuple[str, str]:
+        """상담 안내 카드의 (전화, 주소): 전화는 본문에 적힌 번호 → 브랜드 킷 순, 주소는 브랜드 킷."""
+        from cards.brand import from_db
+        m = re.search(r"\d{2,4}[-.\s]\d{3,4}[-.\s]\d{4}", slide.body_content or "")
+        try:
+            bid = str(getattr(storyboard, "brand_id", "") or "")
+            kit = from_db(int(bid) if bid.isdigit() else None)
+        except Exception:  # noqa: BLE001 — 킷을 못 읽어도 본문의 번호로 만든다
+            kit = None
+        return (m.group(0) if m else (getattr(kit, "phone", "") or "")), (getattr(kit, "address", "") or "")
+
+    def _typo_content(self, storyboard, slide) -> "shorts_typo.Content":
+        phone = address = ""
+        if slide.slide_type == "call_to_action":
+            phone, address = self._cta_contact(storyboard, slide)
+        return shorts_typo.content_of(slide, T.KICKERS.get(slide.slide_type, ""), phone, address)
+
     ED_SAFE_TOP = T.SPACE["shorts_safe_top"]      # 에디토리얼 9:16: 위쪽 UI(채널명·검색) 가림 영역
     ED_SAFE_BOTTOM = T.SPACE["shorts_safe_bottom"]   # 아래쪽 UI(설명·버튼) 가림 영역
 
@@ -704,8 +1027,33 @@ class ShortsRendererService:
         self.last_tts_engine = f"Gemini TTS · {tts.voice} ({tts.model['model_id']})" + (f" · 캐시 {reused}개 재사용" if reused else "")
         return outs
 
-    async def _synthesize_scenes(self, scenes: List[ShortsScene], work_dir: str, audio_path: str, tone: str = ""):
+    async def _mix_music(self, audio_path: str, total: float) -> None:
+        """options.music이 있으면 음성 아래에 배경 음악을 깐다(말할 때 줄임). 음원을 못 찾거나 섞기에 실패하면 음성만 두고 경고."""
+        from cards import bgm
+        if not self.options.music:
+            return
+        music = bgm.resolve(self.options.music)
+        if not music:
+            self.last_warnings.append("고른 배경 음악 파일을 찾지 못해 음악 없이 만들었습니다.")
+            return
+        mixed = audio_path + ".bgm.mp3"
+        try:
+            await self._run([ffmpeg_tools.ffmpeg(), *bgm.mix_args(audio_path, music, total, bgm.volume_of(self.options.music_volume), mixed)],
+                            "배경 음악 섞기 실패")
+            os.replace(mixed, audio_path)
+            self.last_notes.append(f"배경 음악: {os.path.basename(music)}")
+        except Exception as exc:  # noqa: BLE001 — 음악은 덤: 실패해도 음성만으로 계속
+            self.last_warnings.append(f"배경 음악을 섞지 못해 음악 없이 만들었습니다: {exc}")
+            if os.path.exists(mixed):
+                os.remove(mixed)
+
+    async def _synthesize_scenes(self, scenes: List[ShortsScene], work_dir: str, audio_path: str, tone: str = "",
+                                 min_durations: Optional[List[float]] = None, max_pad: Optional[float] = None,
+                                 end_hold: float = 0.0):
+        """min_durations: 장면마다 최소 길이(초) — 음성(+장면 사이 쉼)이 이보다 짧으면 음성 뒤에 쉼을 더 둔다.
+        max_pad: 그 쉼의 장면당 최대(초). end_hold: 마지막 장면 뒤에 더 둘 쉼(끝 화면을 보여 주는 시간). 배경 음악(options.music)이 있으면 다 합친 뒤 음성 아래에 깐다."""
         timeline: List[Dict[str, Any]] = []
+        self._padded = 0.0
         if self.options.voice == "silent":     # 테스트 전용: 음성 합성·인터넷·사용 기록 없이 장면 길이만큼 무음
             files = await asyncio.to_thread(self._silent_scenes, scenes, work_dir)
         else:
@@ -727,21 +1075,36 @@ class ShortsRendererService:
             dur = await self._get_audio_duration(path)
             timeline.append({"scene": scene, "audio": path, "speech": dur if dur > 0 else max(1.0, scene.duration_seconds)})
 
-        # 씬 오디오 이어붙이기 (씬 사이 SCENE_GAP초 여백)
+        # 씬 오디오 이어붙이기 (씬 사이 SCENE_GAP초 여백, 최소 길이가 있으면 그만큼)
+        lengths = []
+        for idx, item in enumerate(timeline):
+            base = item["speech"] + (SCENE_GAP if idx < len(timeline) - 1 else 0.0)
+            want = (min_durations[idx] if (min_durations and idx < len(min_durations)) else 0.0) or 0.0
+            if max_pad is not None:
+                want = min(want, base + max_pad)
+            if idx == len(timeline) - 1:
+                base += max(0.0, end_hold)
+            lengths.append(max(base, want))
+            self._padded += max(0.0, want - base)
         inputs, filters = [], []
         for idx, f in enumerate(files):
             inputs += ["-i", f]
-            pad = f",apad=pad_dur={SCENE_GAP}" if idx < len(files) - 1 else ""
+            if abs(lengths[idx] - timeline[idx]["speech"]) > 0.001:
+                pad = f",apad=whole_dur={lengths[idx]:.3f},atrim=end={lengths[idx]:.3f}"
+            else:
+                pad = ""
             filters.append(f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo{pad}[a{idx}]")
         concat = "".join(f"[a{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=0:a=1[out]"
         cmd = [ffmpeg_tools.ffmpeg(), "-y", "-v", "error", *inputs, "-filter_complex", ";".join(filters + [concat]),
                "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "192k", audio_path]
         await self._run(cmd, "내레이션 오디오 결합 실패")
 
+        await self._mix_music(audio_path, sum(lengths))
+
         t = 0.0
         for idx, item in enumerate(timeline):
             item["start"] = t
-            item["end"] = t + item["speech"] + (SCENE_GAP if idx < len(timeline) - 1 else 0.0)
+            item["end"] = t + lengths[idx]
             t = item["end"]
         total = await self._get_audio_duration(audio_path)
         return timeline, max(total, t)

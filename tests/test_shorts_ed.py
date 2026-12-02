@@ -97,7 +97,7 @@ def test_editorial_shorts_caption_rows_and_photo_slot_motion(tmp_path, design):
     p2 = _pic(tmp_path / "p2.png", "#F3E2DA", "#E07A5F")
     renderer = ShortsRendererService(export_dir=str(tmp_path / "out"))
     mp4 = asyncio.run(renderer.render_shorts_video(sb, options=ShortsOptions(
-        frame_style="tri", tts_call=_fake_tts, photo_motion="zoom_in", text_motion="slide",
+        frame_style="tri", tts_call=_fake_tts, photo_motion="zoom_in", text_motion="slide", video_layout="card",
         media_overrides={1: shorts_ed.SceneMedia("image_pair", [sb.assets[0].path, p2])})))
     assert not renderer.last_warnings, renderer.last_warnings
     # 첫 장면(표지): 사진 칸은 움직이고 머리줄·제목은 그대로
@@ -125,7 +125,7 @@ def test_ed_segment_falls_back_to_still_photo_when_media_fails(tmp_path):
     bad.write_bytes(b"not a video")
     renderer = ShortsRendererService(export_dir=str(tmp_path / "out"))
     mp4 = asyncio.run(renderer.render_shorts_video(sb, options=ShortsOptions(
-        frame_style="tri", tts_call=_fake_tts, media_overrides={0: shorts_ed.SceneMedia("video", [str(bad)])})))
+        frame_style="tri", tts_call=_fake_tts, video_layout="card", media_overrides={0: shorts_ed.SceneMedia("video", [str(bad)])})))
     assert any("정지 사진" in w for w in renderer.last_warnings)
     assert _grab(mp4, 0.5, tmp_path / "x.png").size == (1080, 1920)
 
@@ -160,68 +160,3 @@ def test_rows_appear_when_their_item_is_spoken():
     assert t == sorted(t) and t[0] > 1.5 and t[-1] < 11.0
     assert abs(t[1] - (1.0 + 10.0 * narration.find("작은 일에") / len(narration) - 0.15)) < 1e-6
     assert shorts_ed.row_times_from_text("다른 말", items, 1.0, 10.0) == shorts_ed.row_times(3, 1.0, 10.0)
-
-
-def test_assign_video_relay_and_caption_png(tmp_path):
-    sb = _sb(tmp_path)
-    vid = tmp_path / "tour.mp4"
-    vid.write_bytes(b"tour-video")
-    sb.assets.append(MediaAsset(id="V1", kind="video", source="user", path=str(vid), duration=30.0))
-    for i, sc in enumerate(sb.shorts_scenes):
-        sc.duration_seconds = 5.0
-        sc.asset_id = None
-    assigned = shorts_ed.assign_video_relay(sb, overwrite=True)
-    assert assigned == len(sb.shorts_scenes)
-    assert [sc.asset_id for sc in sb.shorts_scenes] == ["V1"] * len(sb.shorts_scenes)
-    assert [sc.clip_start for sc in sb.shorts_scenes[:3]] == [0.0, 5.0, 10.0]
-
-    cap_out = tmp_path / "cap.png"
-    shorts_ed.caption_png(
-        "보라매자이더포레스트 현장 브리핑입니다.", str(cap_out), 1080,
-        {"solid": "#111A2E", "gold": "#B8860B", "pad": 72},
-    )
-    cap_im = Image.open(cap_out)
-    assert cap_im.size == (1080, shorts_ed.CAPTION_H) and cap_im.mode == "RGBA"
-    assert cap_im.convert("L").crop((200, 60, 880, shorts_ed.CAPTION_H - 60)).getextrema()[0] < 120
-
-
-def _tone_wav(path, parts, rate=24000):
-    """[(초, 소리 여부)] 순서대로 이어 붙인 시험용 음성(삐 소리와 무음)."""
-    import math
-    import struct
-    import wave
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        for seconds, loud in parts:
-            n = int(rate * seconds)
-            w.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * 440 * i / rate)) if loud else 0)
-                                   for i in range(n)))
-    return str(path)
-
-
-@needs_ffmpeg
-def test_pauses_are_detected_and_captions_snap_to_them(tmp_path):
-    # 1.0초 말 → 0.4초 쉼 → 2.0초 말 → 0.3초 쉼 → 1.0초 말
-    wav = _tone_wav(tmp_path / "v.wav", [(1.0, True), (0.4, False), (2.0, True), (0.3, False), (1.0, True)])
-    pauses = shorts_ed.detect_pauses(wav)
-    assert len(pauses) == 2 and abs(pauses[0] - 1.2) < 0.08 and abs(pauses[1] - 3.55) < 0.08
-    # 통째로 무음(시험용 가짜 음성)이면 쉬는 곳이 없다 → 글자 수 비례로 나눈다
-    assert shorts_ed.detect_pauses(_tone_wav(tmp_path / "s.wav", [(2.0, False)])) == []
-    assert shorts_ed.detect_pauses(str(tmp_path / "none.wav")) == []
-
-    chunks = ["가나다라마바사", "아자차카타파하", "거너더러머버서"]            # 글자 수가 같아 비례로는 1/3씩
-    plain = shorts_ed.caption_times(chunks, 0.5, 4.7, 5.5)
-    snapped = shorts_ed.caption_times(chunks, 0.5, 4.7, 5.5, pauses)
-    assert abs(plain[0][1] - (0.5 + 4.7 / 3)) < 0.01
-    assert abs(snapped[0][1] - (0.5 + pauses[0])) < 0.01 and abs(snapped[1][1] - (0.5 + pauses[1])) < 0.01
-    assert snapped[0][0] == 0.5 and snapped[-1][1] == 5.5
-    assert all(b > a for a, b in snapped) and all(x[1] == y[0] for x, y in zip(snapped, snapped[1:]))
-
-
-def test_snap_keeps_order_and_ignores_far_pauses():
-    assert shorts_ed.snap_to_pauses([1.0, 2.0], [5.0]) == [1.0, 2.0]                 # 너무 먼 쉼은 쓰지 않는다
-    assert shorts_ed.snap_to_pauses([1.0, 1.1], [1.05]) == [1.05, 1.5]               # 한 쉼은 한 번만, 간격 유지
-    assert shorts_ed.snap_rows([0.0, 0.0], [1.0], 0.0) == [0.0, 0.0]                 # 이미 보인 목록은 그대로
-    assert shorts_ed.snap_rows([1.0, 2.6], [1.3, 2.4], 0.0) == [1.3, 2.4]

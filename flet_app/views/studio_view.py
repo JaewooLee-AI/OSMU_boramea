@@ -9,16 +9,18 @@
 """
 from __future__ import annotations
 
+
 import os
 import shutil
-from pathlib import Path
 
 import flet as ft
+
+from flet_app import video_upload
 
 from flet_app.save_dialog import is_web, save_bytes, zip_files
 
 from cards.schema import CARD_ASPECT_LABELS, CARD_ASPECTS
-from cards import card_types, design_templates, edit as card_edit, ffmpeg_tools, images, preview, shorts_ed, shorts_script, tts
+from cards import bgm, card_types, design_templates, edit as card_edit, ffmpeg_tools, images, preview, shorts_ed, shorts_script, tts
 from cards.paths import EXPORTS_DIR
 from core import repo, storage
 
@@ -26,6 +28,7 @@ from flet_app import outputs
 from flet_app.components.collapsible import collapsible
 from flet_app.state import AppState
 from flet_app.theme import BRAND_COLORS, fs
+from flet_app.dialogs import confirm
 from flet_app.views.card_studio import (
     _asset_label, _assets_of, _existing_paths, blog_only_extras, clip_note, load_storyboard, move_to_card_only, open_folder, render_one,
     render_storyboard,
@@ -242,7 +245,7 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
     async def on_pick_photos(e: ft.Event) -> None:
         files = await ft.FilePicker().pick_files(
             allow_multiple=True, with_data=True, file_type=ft.FilePickerFileType.CUSTOM,
-            allowed_extensions=["jpg", "jpeg", "png", "webp", "mp4", "mov", "webm", "m4v"],
+            allowed_extensions=["jpg", "jpeg", "png", "webp"],
         )
         if not files:
             return
@@ -251,11 +254,8 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
         paths = list(current.get("card_photo_paths") or [])
         blog = set(current.get("storage_file_paths") or [])
         for f in files:
-            raw = f.bytes
-            if not raw and getattr(f, "path", None) and os.path.isfile(f.path):
-                raw = Path(f.path).read_bytes()
-            if raw:
-                rel = storage.save_upload(raw, f.name)
+            if f.bytes:
+                rel = storage.save_upload(f.bytes, f.name)
                 if rel not in paths and rel not in blog:
                     paths.append(rel)
         repo.update_campaign(S["cid"], card_photo_paths=paths)
@@ -273,6 +273,43 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
                     "② 다듬기의 '사진'에서 카드마다 고르세요.")
         draw()
         say(msg)
+
+    VIDEO_NOTICE = ("동영상은 쇼츠의 사진 칸에 들어갑니다(원래 소리는 쓰지 않고 내레이션만 나옵니다).\n\n"
+                    "올리기 전에 확인하세요.\n"
+                    "· 계약 당사자·거주자·임차인이 나오거나 알아볼 수 있는 영상은 쓰지 않습니다.\n"
+                    "· 얼굴·동호수·차량 번호판이 보이는 경우 당사자의 게시 동의를 받았습니다.\n"
+                    f"· 한 편은 {storage.MAX_VIDEO_MB}MB까지 올릴 수 있습니다.")
+
+    async def pick_videos() -> None:
+        prog = video_upload.UploadProgress(page, "쇼츠용 동영상 올리기")
+        try:
+            picked = await video_upload.pick_videos(page, prog)
+            if not picked:
+                return
+            saved, problems = await prog.run_in_thread(video_upload.save_all, picked, prog)
+            added = 0
+            if saved:
+                prog.set("동영상 길이를 읽는 중…", None)
+                current = repo.get_campaign(S["cid"]) or {}
+                paths = list(current.get("card_photo_paths") or [])
+                for rel in saved:
+                    if rel not in paths:
+                        paths.append(rel)
+                        added += 1
+                if added:
+                    repo.update_campaign(S["cid"], card_photo_paths=paths)
+                    await prog.run_in_thread(reload_state)          # 영상 길이(ffprobe)를 읽으므로 화면 스레드 밖에서
+                    if S["sb"] is not None:
+                        save_storyboard(S["cid"], S["sb"])
+        finally:
+            prog.close()
+        draw()
+        msg = (f"✅ 동영상 {added}편을 올렸습니다. ③ 쇼츠의 대본에서 장면마다 고르거나 [올린 동영상을 장면에 이어 넣기]를 누르세요."
+               if added else "새로 올린 동영상이 없습니다(이미 올린 영상이면 다시 넣지 않습니다).")
+        say(msg + "".join(f"\n⚠️ {p}" for p in problems), ok=bool(added) and not problems)
+
+    def on_pick_videos(e: ft.Event) -> None:
+        confirm(page, "쇼츠용 동영상 올리기", VIDEO_NOTICE, lambda: page.run_task(pick_videos), ok_label="확인하고 올리기", danger=False)
 
     def offer_ai_fill() -> None:
         """3단 카드의 가운데는 사진 칸입니다. 비어 있는 사진 칸이 있으면 바로 채울 방법을 묻습니다(AI는 비용 확인 후에만)."""
@@ -338,7 +375,8 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
     make_button = ft.FilledButton("🃏 카드 만들기", icon=ft.Icons.AUTO_AWESOME, on_click=make_cards, height=44)
     section_a = _section("카드 만들기", "①", ft.Row([type_dd, design_dd, palette_dd, aspect_dd, ft.OutlinedButton("미리보기", icon=ft.Icons.IMAGE_OUTLINED, on_click=on_preview)],
                                                    spacing=8, wrap=True), aspect_note,
-                         type_hint, extras_box, ft.Row([count_dd, ft.OutlinedButton("카드용 사진·영상 올리기", icon=ft.Icons.ADD_PHOTO_ALTERNATE, on_click=on_pick_photos),
+                         type_hint, extras_box, ft.Row([count_dd, ft.OutlinedButton("카드용 사진 올리기", icon=ft.Icons.ADD_PHOTO_ALTERNATE, on_click=on_pick_photos),
+                                                         ft.OutlinedButton("쇼츠용 동영상 올리기", icon=ft.Icons.VIDEO_CALL, on_click=on_pick_videos),
                                             photo_note], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                          *collapsible("⚙️ 고급 설정 (이미지 모드 · AI 기획 · 원고 직접 넣기)", ft.Column([mode_dd, ai_switch, source_field], spacing=8)),
                          make_button, note)
@@ -373,14 +411,23 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
         else:
             big = ft.Container(width=400, height=500, bgcolor="#F3F1EC", border_radius=12, alignment=ft.Alignment.CENTER,
                                content=ft.Text("아직 그리지 않았습니다.\n② 다듬기의 [적용]을 누르세요.", text_align=ft.TextAlign.CENTER))
-        thumbs = ft.Row([
-            ft.GestureDetector(on_tap=lambda e, k=k: select(k), content=ft.Container(
-                content=ft.Image(src=_src(p, 160), width=70, height=88, fit=ft.BoxFit.CONTAIN, border_radius=4) if os.path.exists(p)
-                else ft.Container(width=70, height=88, bgcolor="#F3F1EC", border_radius=4),
-                border=ft.Border.all(3 if (k == i or k in stale) else 1, "#4A7C59" if k == i else ("#E0A030" if k in stale else "#1F000000")),
-                border_radius=6, padding=1))
-            for k, p in enumerate(paths or [""] * n)
-        ], spacing=6, scroll=ft.ScrollMode.AUTO)
+        # 작은 그림은 한 줄에 모두 들어가게 크기를 맞춘다(카드 최대 8장 — 옆으로 넘기거나 줄을 바꾸면 아래 저장 버튼이 밀려 안 보임).
+        count = len(paths) if paths else n
+        tw = max(36, min(70, (404 - (count - 1) * 6) // max(1, count) - 6))
+        th = int(tw * 88 / 70)
+
+        def thumb(k: int, p: str) -> ft.Control:
+            img = (ft.Image(src=_src(p, 160), width=tw, height=th, fit=ft.BoxFit.CONTAIN, border_radius=4) if p and os.path.exists(p)
+                   else ft.Container(width=tw, height=th, bgcolor="#F3F1EC", border_radius=4))
+            badge = ft.Container(ft.Text(str(k + 1), size=fs(10, scale), color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD),
+                                 bgcolor="#B8860B" if k == i else "#99000000", border_radius=8,
+                                 padding=ft.Padding.symmetric(horizontal=6, vertical=1), left=3, top=3)
+            return ft.GestureDetector(on_tap=lambda e, k=k: select(k), mouse_cursor=ft.MouseCursor.CLICK, content=ft.Container(
+                content=ft.Stack([img, badge], width=tw, height=th),
+                border=ft.Border.all(3 if (k == i or k in stale) else 1, "#B8860B" if k == i else ("#E0A030" if k in stale else "#1F000000")),
+                border_radius=6, padding=1, tooltip=f"{k + 1}번 · {preview.archetype_name(sb.card_slides[k].slide_type)}" if k < n else None))
+
+        thumbs = ft.Row([thumb(k, p) for k, p in enumerate(paths or [""] * n)], spacing=6, width=404)
         save_row: list[ft.Control] = []
         if paths:
             folder = os.path.dirname(paths[0])
@@ -408,11 +455,11 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
             *banner,
             big,
             ft.Row([ft.IconButton(ft.Icons.CHEVRON_LEFT, on_click=lambda e: select(max(0, i - 1)), disabled=i == 0),
-                    ft.Text(f"{i + 1} / {n} · {sb.card_slides[i].slide_type}", size=fs(12, scale)),
+                    ft.Text(f"{i + 1} / {n} · {preview.archetype_name(sb.card_slides[i].slide_type)}", size=fs(12, scale)),
                     ft.IconButton(ft.Icons.CHEVRON_RIGHT, on_click=lambda e: select(min(n - 1, i + 1)), disabled=i >= n - 1)],
                    alignment=ft.MainAxisAlignment.CENTER),
             thumbs, *save_row,
-        ], spacing=8, width=410)
+        ], spacing=8, width=410, scroll=ft.ScrollMode.AUTO)      # 창이 낮아도 아래 저장 버튼까지 내려 볼 수 있게
 
     # ------------------------------------------------------------------ 2단계: 다듬기
     edit_refs: dict = {}
@@ -443,7 +490,7 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
     def redraw_all() -> None:
         apply_edits()
         run_job("카드를 다시 그리는 중입니다",
-                lambda progress: f"✅ 카드 {len(render_storyboard(S['cid'], S['sb']))}장을 다시 그렸습니다.")
+                lambda progress: f"✅ 카드 {len(render_storyboard(S['cid'], S['sb']))}장을 다시 그렸습니다." + clip_note(S["cid"]))
 
     def on_request(instruction: str) -> None:
         """말로 카드 한 장 고치기: 글 모델이 바꿀 칸만 돌려주고, 그림 요청이면 새 장면 설명을 넣은 뒤 비용 확인으로 이어간다."""
@@ -560,7 +607,7 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
         if slide.slide_type not in ("big_number", "comparison_table", "event_info"):
             is_slot = i in set(images.photo_slot_indexes(sb))
             value = "none" if (slide.asset_locked and not slide.asset_id) else (slide.asset_id or "")
-            dd = ft.Dropdown(label="사진·영상", dense=True, width=330, value=value,
+            dd = ft.Dropdown(label="사진", dense=True, width=330, value=value,
                              options=[ft.DropdownOption(key="", text="(자동)"), ft.DropdownOption(key="none", text="사진 없음 (글만)")]
                              + [ft.DropdownOption(key=a.id, text=_asset_label(a)) for a in sb.assets])
             edit_refs.update({"photo": dd, "photo_initial": value})
@@ -613,23 +660,48 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
     transition_dd = ft.Dropdown(label="장면 전환", width=220, dense=True, value="auto",
                                 options=[ft.DropdownOption(key=k, text=v) for k, v in TRANSITION_OPTIONS.items()])
     short_ai = ft.Switch(label="AI로 내레이션 다듬기", value=False)
+    LAYOUT_NOTE = {
+        "typo": "카드 내용을 화면에 충실하게 담습니다: 제목·요약·본문·항목이 장면 시작에 차례로 나타난 뒤 멈춰서 읽을 수 있고(자막을 음성에 맞추지 않음), "
+                "강조어에는 형광펜이 칠해집니다. 가로 영상·사진은 제목 아래 창에, 세로 영상·사진은 화면 가득, 미디어가 없으면 글자만으로 채웁니다. "
+                "대본은 화면에 보이는 카드 내용을 빠짐없이 읽고, 그래도 화면 글자를 읽을 시간이 모자라면 그 장면을 최대 1초 늘립니다. '글자 움직임'을 '없음'으로 하면 글자가 처음부터 보입니다(장면 전환 효과는 쓰지 않음).",
+        "band": "위 띠에 시리즈 이름과 제목, 가운데 영상 창, 아래 띠에 지금 읽는 문장(큰 자막)이 나옵니다. 올린 영상은 장면 순서대로 이어서 재생되고(없으면 사진이 확대·축소로 움직임), "
+                "영상 전체가 보이도록 맞추고 양옆은 같은 영상을 흐리게 깝니다. 특정 장면만 다른 영상·사진을 쓰려면 아래 대본에서 고르세요. "
+                "단계·체크·안내·숫자 장면은 아래 띠에 내용 패널이 음성에 맞춰 나타나고(자막은 생략), 비교표는 카드 모양입니다.",
+        "full": "올린 영상(없으면 사진)을 화면 전체에 깔고 위에 시리즈 이름과 제목, 아래에 자막을 얹습니다. 단계·체크·안내·숫자 장면은 영상 위 반투명 패널로 나옵니다. 비교표는 카드 모양입니다.",
+        "card": "예전 모양: 카드 디자인을 그대로 9:16으로 그리고 사진 칸 안에서만 사진·영상이 움직입니다. 목록 칸이 음성에 맞춰 하나씩 나타납니다.",
+    }
+    layout_dd = ft.Dropdown(label="쇼츠 모양", width=340, dense=True, value="typo",
+                            options=[ft.DropdownOption(key="typo", text="글자 중심 (카드 내용 + 글자 움직임) — 권장"),
+                                     ft.DropdownOption(key="band", text="영상 띠 모양 (위 제목·가운데 영상·아래 자막)"),
+                                     ft.DropdownOption(key="full", text="영상 전체 화면 (영상 위에 글자)"),
+                                     ft.DropdownOption(key="card", text="카드 모양 (예전, 텍스트 기반)")],
+                            on_select=lambda e: (setattr(layout_note, "value", LAYOUT_NOTE[layout_dd.value or "typo"]), _u(layout_note)))
+    layout_note = ft.Text("", size=fs(10, scale), color=BRAND_COLORS["text_muted"])
+    speed_dd = ft.Dropdown(label="동영상 재생 속도", width=250, dense=True, value="auto",
+                           options=[ft.DropdownOption(key="auto", text="자동 (짧으면 천천히)"), ft.DropdownOption(key="0.5", text="0.5배 (느리게)"),
+                                    ft.DropdownOption(key="0.75", text="0.75배"), ft.DropdownOption(key="1", text="1배 (보통)"),
+                                    ft.DropdownOption(key="1.5", text="1.5배"), ft.DropdownOption(key="2", text="2배 (빠르게)")])
+    music_now = outputs.default_music()
+    music_dd = ft.Dropdown(label="배경 음악", width=300, dense=True, value=music_now["track"],
+                           options=[ft.DropdownOption(key="", text="음악 없음")] + [ft.DropdownOption(key=t["id"], text=bgm.label(t)) for t in bgm.tracks()],
+                           tooltip="말하는 동안에는 음악이 자동으로 작아집니다. 음원 추가·기본값은 설정 → 📣 생성 채널.")
+    music_vol_dd = ft.Dropdown(label="음악 크기", width=140, dense=True, value=music_now["volume"],
+                               options=[ft.DropdownOption(key=k, text=v) for k, v in bgm.VOLUME_LABELS.items()])
     scene_refs: list = []
 
     def apply_scenes(mark_fresh: bool = True) -> None:
-        """대본 칸·장면 미디어·시작초 값을 저장. mark_fresh=False(메뉴를 떠날 때 자동 저장)면 '카드가 바뀌었다' 표시는 그대로 둔다."""
+        """대본 칸의 값을 저장. mark_fresh=False(메뉴를 떠날 때 자동 저장)면 '카드가 바뀌었다' 표시는 그대로 둔다."""
         sb = S["sb"]
         if sb is None:
             return
         for scene, cap, nar, media_dd, start_tf in scene_refs:
             scene.display_caption, scene.narration_script = cap.value or "", nar.value or ""
+            scene.asset_id = media_dd.value or None
+            try:
+                scene.clip_start = max(0.0, float(start_tf.value or 0.0))
+            except ValueError:
+                scene.clip_start = 0.0
             scene.duration_seconds = max(shorts_script.MIN_SCENE_SEC, round(len(scene.narration_script) / shorts_script.CHARS_PER_SEC, 1))
-            if media_dd is not None:
-                scene.asset_id = media_dd.value or None
-            if start_tf is not None:
-                try:
-                    scene.clip_start = max(0.0, float(start_tf.value or 0.0))
-                except ValueError:
-                    scene.clip_start = 0.0
         if scene_refs:
             if mark_fresh:
                 sb.shorts_source_hash = shorts_script.card_hash(sb)
@@ -641,23 +713,21 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
             return
         apply_scenes(mark_fresh=False)
         sync_assets(sb, S["campaign"])
-        if not sb.shorts_scenes:
-            say("먼저 [카드에서 대본 만들기]로 쇼츠 대본을 만드세요.", ok=False)
-            return
         count = shorts_ed.assign_video_relay(sb, overwrite=True)
         if not count:
-            say("⚠️ 업로드된 동영상이 없습니다. ① 위의 [카드용 사진·영상 올리기] 또는 워크벤치에서 MP4·MOV 영상을 먼저 올려 주세요.", ok=False)
+            say("올린 동영상이 없습니다. ① 카드 만들기의 [쇼츠용 동영상 올리기]로 먼저 올려 주세요.", ok=False)
             return
         save_storyboard(S["cid"], sb)
         draw()
-        say(f"✅ 올린 동영상을 {count}장면에 순서대로 이어붙였습니다 (0초→장면별 순차 구간). 이제 [쇼츠 영상 만들기]를 누르세요!")
+        say(f"✅ 올린 동영상을 {count}장면에 순서대로 이어 넣었습니다(장면 길이만큼씩 이어서). 대본에서 장면별 시작 초를 고칠 수 있습니다.")
 
     def on_script(e: ft.Event) -> None:
         apply_edits()
 
         def job(progress) -> str:
             progress("쇼츠 대본을 만드는 중…")
-            scenes, report = shorts_script.convert(S["sb"], S["campaign"].get("brand_kit_id"), int(seconds_dd.value), use_llm=short_ai.value)
+            scenes, report = shorts_script.convert(S["sb"], S["campaign"].get("brand_kit_id"), int(seconds_dd.value), use_llm=short_ai.value,
+                                                   follow_screen=(layout_dd.value or "typo") == "typo")
             shorts_script.apply_to_storyboard(S["sb"], scenes)
             save_storyboard(S["cid"], S["sb"])
             S["report"] = report
@@ -678,7 +748,8 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
                 async def cb(pct: float, msg: str) -> None:
                     progress(msg)
                 result = render_video(S["cid"], S["sb"], voice_dd.value, "tri", progress=cb, photo_motion=motion_dd.value,
-                                      text_motion=text_motion_dd.value, transition=transition_dd.value)
+                                      text_motion=text_motion_dd.value, transition=transition_dd.value, video_layout=layout_dd.value or "typo", video_speed=speed_dd.value or "auto",
+                                      music=music_dd.value or "", music_volume=music_vol_dd.value or "mid")
                 return f"✅ 쇼츠 영상을 만들었습니다: {result}"
 
             run_job("쇼츠 영상을 만드는 중입니다 (수 분 걸릴 수 있어요)", job)
@@ -698,37 +769,44 @@ def build(page: ft.Page, state: AppState) -> ft.Control:
         if not ffmpeg_tools.available():
             items.append(ft.Text("⚠️ FFmpeg를 찾을 수 없어 영상을 만들 수 없습니다.", size=fs(11, scale), color="#B3261E"))
         items.append(ft.Row([seconds_dd, voice_dd, motion_dd, text_motion_dd, transition_dd], spacing=8, wrap=True))
-        if design_templates.native_shorts(design_templates.get(sb.design_id or design_templates.DEFAULT_ID).layout):
-            items.append(ft.Text("보라매 쇼츠 스튜디오: 상단 브리핑 헤더·하단 다크 네이비 자막 카드가 적용되며, 업로드한 동영상을 전 장면에 릴레이로 이어 재생할 수 있습니다.",
-                                 size=fs(10, scale), color=BRAND_COLORS["text_muted"]))
+        cur_design = design_templates.get(sb.design_id or design_templates.DEFAULT_ID)
+        can_layout = design_templates.native_shorts(cur_design.layout)
+        layout_dd.disabled = speed_dd.disabled = not can_layout
+        items.append(ft.Row([layout_dd, speed_dd], wrap=True))
+        if can_layout:
+            layout_note.value = LAYOUT_NOTE[layout_dd.value or "typo"]
+            layout_note.color = BRAND_COLORS["text_muted"]
+        else:
+            layout_note.value = (f"⚠️ 지금 카드 디자인 '{cur_design.name.split(' (')[0]}'은(는) 예전 디자인이라 쇼츠 모양·동영상 재생 속도를 고를 수 없고 "
+                                 "3단 프레임 쇼츠로 만들어집니다. ① 카드 만들기에서 디자인을 에디토리얼·리포트로 바꿔 카드를 다시 만들면 고를 수 있습니다.")
+            layout_note.color = "#8A6D3B"
+        items.append(layout_note)
+        items.append(ft.Row([music_dd, music_vol_dd], spacing=8, wrap=True))
         items.append(ft.Row([short_ai], wrap=True))
-        has_vid = any(a.kind == "video" for a in sb.assets)
-        relay_btn = ft.OutlinedButton(
-            "🎥 올린 동영상으로 전 장면 이어붙이기 (단지 투어 릴레이)",
-            icon=ft.Icons.THEATERS,
-            on_click=on_video_relay,
-            disabled=not (has_vid and sb.shorts_scenes),
-            tooltip="업로드한 매물/단지 투어 영상을 모든 쇼츠 장면에 0초부터 순서대로 자동 배치합니다." if has_vid
-            else "먼저 ① 또는 워크벤치에서 MP4·MOV 동영상을 올리세요.",
-        )
-        items.append(ft.Row([
-            ft.FilledButton("카드에서 대본 만들기", icon=ft.Icons.AUTO_AWESOME, on_click=on_script),
-            relay_btn,
-        ], spacing=8, wrap=True))
+        videos = [a for a in sb.assets if a.kind == "video"]
+        native = design_templates.native_shorts(design_templates.get(sb.design_id or design_templates.DEFAULT_ID).layout)
+        top_btns = [ft.FilledButton("카드에서 대본 만들기", icon=ft.Icons.AUTO_AWESOME, on_click=on_script)]
+        if videos and sb.shorts_scenes:
+            top_btns.append(ft.OutlinedButton("올린 동영상을 장면에 이어 넣기", icon=ft.Icons.THEATERS, on_click=on_video_relay,
+                                              tooltip="동영상 한 편을 1장면(0초~)·2장면(이어서)…처럼 모든 장면의 사진 칸에 차례로 넣습니다."))
+        items.append(ft.Row(top_btns, spacing=8, wrap=True))
+        if videos:
+            items.append(ft.Text(f"🎬 올린 동영상 {len(videos)}편 — 원래 소리는 쓰지 않습니다. 대본을 다시 만들면 장면별 미디어 지정은 지워집니다."
+                                 + ("" if native else " 지금 디자인은 사진 칸에 영상을 넣지 못합니다(에디토리얼·리포트 디자인에서 됩니다)."),
+                                 size=fs(10, scale), color=BRAND_COLORS["text_muted"]))
         if sb.shorts_scenes:
+            asset_opts = [ft.DropdownOption(key="", text="(자동: 올린 동영상 → 없으면 카드 사진)")] + [
+                ft.DropdownOption(key=a.id, text=_asset_label(a)) for a in sb.assets]
             rows = []
-            asset_opts = [ft.DropdownOption(key="", text="(카드 미디어 그대로)")] + [
-                ft.DropdownOption(key=a.id, text=_asset_label(a)) for a in sb.assets
-            ]
             for k, scene in enumerate(sb.shorts_scenes):
                 cap = ft.TextField(label=f"{k + 1}장면 · 화면 문구(30자)", value=scene.display_caption, dense=True)
                 nar = ft.TextField(label="내레이션 (소리 내어 읽습니다)", value=scene.narration_script, multiline=True, min_lines=2, max_lines=5, dense=True)
-                m_val = scene.asset_id if (scene.asset_id and sb.asset(scene.asset_id)) else ""
-                media_dd = ft.Dropdown(label="장면 배경 미디어(사진/동영상)", width=290, dense=True, value=m_val, options=asset_opts)
-                start_tf = ft.TextField(label="영상 시작(초)", width=110, dense=True, value=str(round(float(scene.clip_start or 0.0), 1)))
+                picked = scene.asset_id if (scene.asset_id and sb.asset(scene.asset_id)) else ""
+                media_dd = ft.Dropdown(label="이 장면의 사진·동영상", width=300, dense=True, value=picked, options=asset_opts)
+                start_tf = ft.TextField(label="동영상 시작(초)", width=130, dense=True, value=f"{float(scene.clip_start or 0.0):g}")
                 scene_refs.append((scene, cap, nar, media_dd, start_tf))
                 rows += [cap, nar, ft.Row([media_dd, start_tf], spacing=8, wrap=True), ft.Divider(height=6)]
-            items += collapsible(f"📝 대본 {len(sb.shorts_scenes)}장면 보기·고치기 (미디어·영상 구간 지정)", ft.Column(rows, spacing=6))
+            items += collapsible(f"대본 {len(sb.shorts_scenes)}장면 보기·고치기 (장면별 사진·동영상)", ft.Column(rows, spacing=6), button=True)
             items.append(ft.Text("🔊 " + describe_voice_estimate(estimate_voice(sb)), size=fs(11, scale)))
             current = (repo.get_campaign(S["cid"]) or {}).get("shorts_video_path")
             btns = [ft.FilledButton("쇼츠 영상 만들기", icon=ft.Icons.MOVIE, on_click=on_video, disabled=not ffmpeg_tools.available())]

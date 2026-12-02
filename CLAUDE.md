@@ -44,6 +44,8 @@ OSMU_UPDATE_GOLDEN=1 python -m pytest tests/test_golden_cards.py   # 디자인�
 데이터 폴더: 소스 실행 시 저장소 루트 `data/`가 있으면 그것, 아니면 `%APPDATA%\OSMU_BORAMEA`(Windows) ·
 `~/Library/Application Support/OSMU_BORAMEA`(macOS) (`core/db.py`의 `_default_data_dir`, `.env`의 `OSMU_DATA_DIR`이 우선).
 설치 폴더에는 쓰지 않습니다. 워크플로는 빌드 전에 `test` 잡(ubuntu, pytest)을 먼저 돌리고, 실패하면 빌드·Release가 막힙니다.
+flet은 `requirements.txt`·`flet_app/pyproject.toml`·워크플로 모두 1.0.2로 고정합니다(올릴 때는 flet·flet-cli·flet-desktop이 같은 판으로
+나와 있는지 확인하고 세 곳을 함께 바꿈). 로컬 가상환경도 `pip install -r requirements.txt`로 맞춥니다.
 
 ## 구조
 
@@ -94,7 +96,7 @@ OSMU_UPDATE_GOLDEN=1 python -m pytest tests/test_golden_cards.py   # 디자인�
 - **쇼츠**: `cards/shorts_script.py`(카드→대본, 숫자 팩트 락·금기어, 상담 안내 장면은 킷 값 고정, 카드가 바뀌면 `is_stale`),
   `cards/tts.py`(Gemini TTS, 캐시, `log_usage(kind='tts')`; 없거나 실패하면 gTTS→무음과 경고),
   `cards/shorts_renderer.py`, `cards/ffmpeg_tools.py`(인코더 libx264→libopenh264→h264_mf).
-  **미이식**: AI 영상(Omni) 호출 코드, 동영상 올리기 화면·장면별 미디어 고르기 화면(렌더러 `SceneMedia`는 준비됨).
+  **미이식**: AI 영상(Omni) 호출 코드.
 - **디자인**: 지금 쓰는 레이아웃은 `design_templates.CURRENT_LAYOUTS=("ed","rp")`.
   - 에디토리얼 `cards/layout_editorial.py`(layout `ed`): `editorial` · `editorial-dark` · `editorial-serif`(제목 고운바탕) ·
     `editorial-photo`(글·사진 카드에서 사진을 화면 폭 가득 먼저 놓음). 시안 `docs/design/stitch_boramea_editorial.png`.
@@ -118,6 +120,17 @@ OSMU_UPDATE_GOLDEN=1 python -m pytest tests/test_golden_cards.py   # 디자인�
 - **기준 그림 비교 시험** `tests/test_golden_cards.py` + `tests/golden/*.png`: 디자인 5종 × 견본 카드 11종, 쇼츠 화면 2종 × 5장면을
   작은 모음 그림으로 비교(칸마다 평균 차이 5·큰 차이 3% 이내)하고 견본 문구가 잘리지 않는지도 확인.
   디자인을 일부러 바꿨으면 `OSMU_UPDATE_GOLDEN=1`로 다시 만들고 그림을 눈으로 확인. 다른 OS에서의 글꼴 차이 허용 폭은 미검증.
+- **OSMU_onjaram에서 가져온 쇼츠·카드 고도화(2026-12)**: `../OSMU_onjaram`이 이 앱의 디자인을 받아 간 뒤 더 발전시킨 것을 되가져왔습니다.
+  브랜드 값(문구·색·연락처·디자인 템플릿·카드 종류 팩)은 이 앱 것을 그대로 두고 기능만 옮겼습니다.
+  - 쇼츠 '글자 중심' 모양(`cards/shorts_typo.py`, `ShortsOptions.video_layout="typo"` 기본): 카드 내용을 화면에 충실하게 담고 장면 시작에만 글자가
+    움직임. 그 밖에 `band`(영상 띠)·`full`(영상 전체)·`card`(예전 카드 모양). 스튜디오 ③ 쇼츠의 [쇼츠 모양]·[동영상 재생 속도] 메뉴.
+  - 배경 음악 `cards/bgm.py`(말하는 동안 자동으로 작아짐): 설정 → 🎵 쇼츠 배경 음악에서 음원을 PC마다 추가(`<데이터 폴더>/music/`),
+    스튜디오에서 쇼츠마다 고름. 앱에 음원은 담지 않음(`cards/music/LICENSES.md`, 시험이 확인).
+  - 동영상 올리기 `flet_app/video_upload.py`(진행 창 + 화면 스레드 밖 저장, `storage.save_video`, 한 편 300MB까지). 워크벤치 [동영상 추가]
+    (대표 장면 1컷을 블로그 사진으로)와 스튜디오 [쇼츠용 동영상 올리기]. 올린 동영상은 카드 사진 칸에 자동 배치하지 않고 쇼츠 장면에서만
+    고르며, 📦 데이터 옮기기에서도 빠짐. 앱 시작 때 `main.py`가 업로드 서버 폴더를 준비(브라우저 실행용).
+  - 카드 내용 맞춤 배치(사진 모양·글 카드·묻고 답하기·큰 숫자·안내·형광펜), 쇼츠 대본 장면별 미디어·말 끊김 줄이기, `ffmpeg_tools.probe_size`.
+  - 기준 그림(`tests/golden/`)은 이 앱의 색으로 다시 만들었습니다. 코드 주석·시험에는 온자람 문구가 일부 남아 있습니다.
 - **쇼츠 전용 화면**(`cards/shorts_ed.py`, `ShortsRendererService._ed_scene_segment`): 장면 = 바탕(9:16 카드) + 사진 칸 미디어 +
   목록 칸 + 큰 자막. 카드 렌더러가 `ed_regions`(사진 칸·목록 칸·제목·숫자 칸 위치와 색)를 남기고 쇼츠가 그 위치로 층을 합성.
   요약 띠·바닥글은 그리지 않고 자막은 문장만 크게(위 120·아래 240px UI 가림 영역 비움, 자막 띠 `CAPTION_H` 250).
