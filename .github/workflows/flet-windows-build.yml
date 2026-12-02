@@ -54,7 +54,8 @@ jobs:
   # 설치 파일이 Release로 나가지 않는다. LLM·네트워크·실제 데이터 폴더는 쓰지 않는 시험이라
   # API 키가 필요 없다(임시 폴더 사용). 기준 그림의 픽셀 비교는 macOS에서만 한다(글꼴이 OS마다 달라 리눅스에서는
   # 어긋남을 확인). 리눅스에서는 글자 잘림 점검과 나머지 시험만 돈다.
-  # 동영상 합성 시험(FFmpeg 실제 실행)이 늘어 로컬 macOS에서도 7분 남짓 걸린다. 러너는 더 느릴 수 있어 30분으로 둔다.
+  # 동영상 합성 시험(FFmpeg 실제 실행)이 많아 한 줄로 돌리면 러너에서 29분 가까이 걸렸다(2026-12-02). pytest-xdist로
+  # 코어 수만큼 나눠 돌린다(시험마다 임시 데이터 폴더를 따로 쓰므로 서로 겹치지 않음). 시간 제한은 30분.
   # flet은 requirements.txt에서 빌드와 같은 1.0.2로 고정돼 있어 시험도 같은 판으로 돈다.
   test:
     runs-on: ubuntu-latest
@@ -74,10 +75,10 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest pytest-xdist
 
       - name: Run tests
-        run: python -m pytest tests -q --durations=10
+        run: python -m pytest tests -q -n auto --durations=10
 
   build:
     needs: test

@@ -109,7 +109,7 @@ def test_editorial_shorts_caption_rows_and_photo_slot_motion(tmp_path, design):
     a, b = _grab(mp4, 0.2, tmp_path / "a.png"), _grab(mp4, 1.6, tmp_path / "b.png")
     assert a.size == (1080, 1920)
     assert _diff(a, b, (x0 + 10, y0 + 10, x1 - 10, y1 - 10)) > 500
-    assert _diff(a, b, (0, 0, 1080, y0 - 10)) == 0
+    assert _diff(a, b, (0, 0, 1080, y0 - 10)) < 20      # 위쪽(제목·머리줄)은 그대로 — 인코더에 따라 몇 픽셀은 흔들림(리눅스 CI에서 1픽셀 확인)
     # 큰 자막 띠: 아래 가림 영역 바로 위에 색 칸이 있다
     cap_y = 1920 - renderer.ED_SAFE_BOTTOM - shorts_ed.CAPTION_H
     band = a.crop((200, cap_y + 60, 880, cap_y + shorts_ed.CAPTION_H - 60)).convert("L")
