@@ -42,7 +42,8 @@ from ai_workers.guardrail import (
     remove_certification_overclaims,
 )
 from ai_workers.instagram_caption_writer import write_instagram_caption
-from ai_workers.multi_llm_router import generate_text, get_configured_vendor, text_slot
+from ai_workers import web_search
+from ai_workers.multi_llm_router import generate_text, generate_text_with_search, get_configured_vendor, text_slot
 from ai_workers.naver_hashtag_writer import write_naver_hashtags
 from ai_workers.news_scraper import scrape_article
 from ai_workers.photo_placement import (
@@ -344,6 +345,10 @@ def run_cost(campaign_id: str, since_id: int) -> Dict:
         "cost_usd": summary["cost_usd"],
         "cost_krw": summary["cost_krw"],
         "unpriced_calls": summary["unpriced_calls"],
+        # 웹 검색 비용은 토큰 비용(cost_usd)과 따로 — 합계는 화면에서 더해 보입니다.
+        "search_count": summary["search_count"],
+        "search_cost_usd": summary["search_cost_usd"],
+        "search_cost_krw": summary["search_cost_krw"],
     }
 
 
@@ -396,6 +401,18 @@ def apply_format(campaign_id: str, strength: Optional[str] = None, progress: Pro
     return repo.get_campaign(campaign_id)
 
 
+def _write_call(**kwargs) -> "web_search.TextResult":
+    """본문 초안·수정 호출. 설정에서 웹 검색을 켠 때만 검색(과 생각 한도)을 붙입니다.
+    꺼져 있으면 예전과 똑같이 이 모듈의 generate_text를 부릅니다."""
+    if web_search.is_enabled():
+        return generate_text_with_search(**kwargs)
+    return web_search.TextResult(generate_text(**kwargs))
+
+
+def _web_fields(info: "web_search.SearchInfo") -> Dict:
+    return {"web_queries": list(info.queries), "web_sources": list(info.sources)}
+
+
 def _report(progress: Progress, message: str) -> None:
     # 이 print()는 순수 콘솔 디버그용이라 실패해도 무해해야 한다 — 그런데
     # Windows 콘솔의 기본 코드페이지(한국어 환경은 cp949)는 여기 메시지에
@@ -428,6 +445,8 @@ def _quality_pass(
     product_fields: Optional[dict] = None,
     history: Optional[List[dict]] = None,
     post_type: Optional[str] = None,
+    web_sources: Optional[List[dict]] = None,
+    web_queries: Optional[List[str]] = None,
 ):
     """Stages 3~6c: compliance, SEO density, and the deterministic backstops.
 
@@ -450,7 +469,8 @@ def _quality_pass(
         # --- stage 3: compliance guardrail ---
         if brand_kit.get("guardrail_enabled", True):
             _report(progress, "컴플라이언스 검수 중…")
-        report = apply_guardrail_if_enabled(draft, brand_kit, vendor, notice_fields, product_fields)
+        report = apply_guardrail_if_enabled(draft, brand_kit, vendor, notice_fields, product_fields,
+                                        web_sources=web_sources, web_queries=web_queries)
         report["search_intent"] = intent_future.result()
     report["final_text"] = ensure_image_tags_preserved(draft, report["final_text"])
 
@@ -482,7 +502,8 @@ def _quality_pass(
     ]
     if regressed:
         _report(progress, "SEO 보정이 되살린 컴플라이언스 문구 재검수 중…")
-        reguard = apply_guardrail_if_enabled(final_content, brand_kit, vendor, notice_fields, product_fields)
+        reguard = apply_guardrail_if_enabled(final_content, brand_kit, vendor, notice_fields, product_fields,
+                                           web_sources=web_sources, web_queries=web_queries)
         final_content = ensure_image_tags_preserved(final_content, reguard["final_text"])
         report["llm_issues"] = list(dict.fromkeys((report.get("llm_issues") or []) + reguard["llm_issues"]))
         report["issue_phrases"] = {**report.get("issue_phrases", {}), **reguard.get("issue_phrases", {})}
@@ -738,7 +759,7 @@ def run_pipeline(campaign_id: str, progress: Progress = None) -> Dict:
         ) and mode.get("length_range"):
             draft_mode = {**mode, "length_range": None}
 
-        draft = generate_text(
+        draft_result = _write_call(
             vendor=vendor,
             prompt=prompt,
             system=build_blog_system_prompt(
@@ -754,6 +775,8 @@ def run_pipeline(campaign_id: str, progress: Progress = None) -> Dict:
             max_tokens=max(3000, int((draft_mode.get("length_range") or (0, 0))[1] * 1.5) + 1000),
             note=f"blog-draft:{mode['key']}",
         )
+        draft = draft_result.text
+        web_info = draft_result.search
 
         generated_title = None
         if needs_title:
@@ -773,7 +796,8 @@ def run_pipeline(campaign_id: str, progress: Progress = None) -> Dict:
         # generation. The stale report is cleared so the unaudited body is
         # never shown next to a previous draft's '검수 통과'.
         repo.update_campaign(
-            campaign_id, content=draft, guardrail_passed=None, guardrail_report=None
+            campaign_id, content=draft, guardrail_passed=None, guardrail_report=None,
+            **_web_fields(web_info),
         )
 
         # --- stage 2a: pick this post's target keywords ---
@@ -851,7 +875,10 @@ def run_pipeline(campaign_id: str, progress: Progress = None) -> Dict:
             draft, final_title, target_keywords, skipped_keywords, brand_kit, vendor,
             storage_file_paths, is_news, source_url, progress, mode, notice_fields,
             product_fields, history=post_history, post_type=campaign.get("post_type"),
+            web_sources=web_info.sources, web_queries=web_info.queries,
         )
+        report["web_search"] = {"count": web_info.count, "queries": web_info.queries,
+                                "sources": len(web_info.sources)}
         report["photo_people"] = consent.photo_flags(captions)
         report["title_dictionary_hits"] = title_dict_hits
         report["title_seo"] = {
@@ -867,6 +894,7 @@ def run_pipeline(campaign_id: str, progress: Progress = None) -> Dict:
         sns_fields, sns_report = _secondary_channels(
             seed_note, list(captions.values()), final_title, final_content, brand_kit, vendor,
             notice_fields, product_fields, target_keywords, progress,
+            web_sources=web_info.sources,
         )
         report.update(sns_report)
         content_format = formatting.finalize(final_content, format_items, design["strength"], design["template"])
@@ -961,6 +989,10 @@ def revise_content(
         final_title = (campaign.get("title") or "").strip() or "제목 미정"
         storage_file_paths = campaign.get("storage_file_paths") or []
 
+        # 이전에 확인한 출처는 이번 수정에서 검색을 안 하더라도 검수에 계속 넘깁니다.
+        web_info = web_search.SearchInfo(
+            queries=list(campaign.get("web_queries") or []), sources=list(campaign.get("web_sources") or [])
+        )
         requests = []
         if instruction:
             requests.append(f"[담당자 수정 요청]\n{instruction}")
@@ -1000,7 +1032,7 @@ def revise_content(
 
         if requests:
             _report(progress, "수정 요청 반영 중…")
-            revised = generate_text(
+            revision_result = _write_call(
                 vendor=vendor,
                 prompt=f"[현재 본문]\n{base_content}\n\n" + "\n\n".join(requests),
                 system=REVISION_SYSTEM_PROMPT,
@@ -1008,7 +1040,8 @@ def revise_content(
                 max_tokens=max(2500, int(len(base_content) * (ratio or 1) / 2) + 800),
                 note=f"revision:{length_mode}",
             )
-            revised = ensure_image_tags_preserved(base_content, revised.strip() or base_content)
+            web_info.merge(revision_result.search)
+            revised = ensure_image_tags_preserved(base_content, revision_result.text.strip() or base_content)
         else:
             # No instruction and no length change: the marketer just wants
             # their edits checked. _quality_pass still proofreads and re-audits,
@@ -1032,6 +1065,7 @@ def revise_content(
             campaign.get("notice_fields") or {}, campaign.get("product_fields") or {},
             history=repo.recent_posts(exclude_id=campaign_id, limit=body_variety.HISTORY_LIMIT),
             post_type=campaign.get("post_type"),
+            web_sources=web_info.sources, web_queries=web_info.queries,
         )
         report["revision"] = {
             "instruction": instruction,
@@ -1073,6 +1107,7 @@ def revise_content(
         repo.update_campaign(
             campaign_id,
             status="draft",
+            **_web_fields(web_info),
             content=final_content,
             content_format=content_format,
             guardrail_passed=report["compliance_pass"],
@@ -1224,6 +1259,7 @@ def _secondary_channels(
     product_fields: dict,
     target_keywords: List[str],
     progress: Progress,
+    web_sources: Optional[List[dict]] = None,
 ):
     """Instagram / Shorts / Naver tags, audited, proofread and format-
     checked. Returns (campaign fields, report entries).
@@ -1245,10 +1281,12 @@ def _secondary_channels(
     }
     jobs = {
         "instagram": ("인스타그램 캡션 생성 중…", lambda: _guarded_instagram(
-            seed_note, caption_values, brand_kit, vendor, notice_fields, product_fields, facts
+            seed_note, caption_values, brand_kit, vendor, notice_fields, product_fields, facts,
+            web_sources=web_sources,
         )),
         "shorts": ("쇼츠 구성안 생성 중…", lambda: _guarded_shorts(
-            seed_note, caption_values, brand_kit, vendor, notice_fields, product_fields, facts
+            seed_note, caption_values, brand_kit, vendor, notice_fields, product_fields, facts,
+            web_sources=web_sources,
         )),
     }
     with ThreadPoolExecutor(max_workers=SNS_CONCURRENCY) as pool:
@@ -1338,6 +1376,7 @@ def regenerate_sns(campaign_id: str, progress: Progress = None) -> Dict:
             memo or title, list(captions.values()), title, content, brand_kit, vendor,
             campaign.get("notice_fields") or {}, campaign.get("product_fields") or {},
             report.get("seo_targets") or [], progress,
+            web_sources=campaign.get("web_sources") or [],
         )
         report.update(sns_report)
         repo.update_campaign(
@@ -1445,6 +1484,7 @@ def _guarded_instagram(
     note: str, caption_values: List[str], brand_kit: dict, vendor: str,
     notice_fields: Optional[dict] = None, product_fields: Optional[dict] = None,
     facts: str = "",
+    web_sources: Optional[List[dict]] = None,
 ) -> dict:
     """The caption goes through the same compliance guardrail as the Naver
     body — it's separately generated text making its own claims about the
@@ -1452,7 +1492,7 @@ def _guarded_instagram(
     real compliance gap."""
     result = write_instagram_caption(note, caption_values, brand_kit, vendor, facts)
     guarded = apply_guardrail_if_enabled(
-        result["caption"], brand_kit, vendor, notice_fields, product_fields
+        result["caption"], brand_kit, vendor, notice_fields, product_fields, web_sources=web_sources
     )
     (result["caption"],), result["hashtags"] = _finalize_sns(
         guarded, [guarded["final_text"]], result.get("hashtags") or [], brand_kit
@@ -1468,6 +1508,7 @@ def _guarded_shorts(
     note: str, caption_values: List[str], brand_kit: dict, vendor: str,
     notice_fields: Optional[dict] = None, product_fields: Optional[dict] = None,
     facts: str = "",
+    web_sources: Optional[List[dict]] = None,
 ) -> dict:
     """Same audit as Instagram/X, applied last — this channel had none at all.
 
@@ -1492,7 +1533,8 @@ def _guarded_shorts(
         return result
 
     joined = _SHORTS_DELIMITER.join(segments)
-    guarded = apply_guardrail_if_enabled(joined, brand_kit, vendor, notice_fields, product_fields)
+    guarded = apply_guardrail_if_enabled(joined, brand_kit, vendor, notice_fields, product_fields,
+                                         web_sources=web_sources)
     parts = [p.strip() for p in guarded["final_text"].split(_SHORTS_DELIMITER.strip())]
 
     if len(parts) == len(segments):

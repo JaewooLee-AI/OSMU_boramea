@@ -107,6 +107,8 @@ create table if not exists app_settings (
     naver_keywords_enabled    integer not null default 0,
     -- 카드 디자인 목록에 '(이전)' 디자인도 보일지(기본 꺼짐 — 보라매 탑부동산 디자인만). 이미 그 디자인으로 만든 글은 꺼져 있어도 그대로 그린다.
     show_legacy_designs       integer not null default 0,
+    -- 블로그 글 생성에 웹 검색(Gemini 그라운딩·Claude web_search·OpenAI web_search)을 붙일지(기본 꺼짐). ai_workers/web_search.py
+    web_search_enabled        integer not null default 0,
     updated_at                text not null default (datetime('now'))
 );
 
@@ -308,7 +310,10 @@ create table if not exists usage_log (
     -- 호출 시점의 단가(model_prices)로 계산한 금액. 단가가 없으면 null = '단가 미등록'.
     -- 단가를 나중에 바꿔도 이미 계산한 금액은 바뀌지 않습니다.
     cost_usd            real,
-    saved_cost_usd      real
+    saved_cost_usd      real,
+    -- 웹 검색 호출 수와 그 비용(토큰 비용 cost_usd와 따로). 단가는 ai_workers/web_search.SEARCH_PRICE_USD.
+    search_count        integer not null default 0,
+    search_cost_usd     real not null default 0
 );
 
 -- 사용자가 등록하는 모델 목록. 모델 이름(버전 포함)을 코드에 박지 않으려는 것입니다 — 모델이 단종되거나
@@ -461,8 +466,12 @@ _ADDED_COLUMNS = {
         "card_export_dir": "text",
         "shorts_video_path": "text",
         "design_strength": "text",
+        # 웹 검색으로 쓴 검색어(JSON 목록)와 출처([{title, url}] JSON). 본문에는 넣지 않는다.
+        "web_queries": "text not null default '[]'",
+        "web_sources": "text not null default '[]'",
     },
     "app_settings": {
+        "web_search_enabled": "integer not null default 0",
         "naver_keywords_enabled": "integer not null default 0",
         "show_legacy_designs": "integer not null default 0",
     },
@@ -478,6 +487,8 @@ _ADDED_COLUMNS = {
         "cost_usd": "real",
         "saved_cost_usd": "real",
         "media_seconds": "real not null default 0",
+        "search_count": "integer not null default 0",
+        "search_cost_usd": "real not null default 0",
     },
     "brand_kit": {
         "design_template": "text not null default 'basic'",

@@ -29,6 +29,8 @@ _CAMPAIGN_JSON_COLS = {
     "notice_fields": {},
     "product_fields": {},
     "storage_file_paths": [],
+    "web_queries": [],
+    "web_sources": [],
     "guardrail_report": None,
     "instagram_hashtags": [],
     "naver_hashtags": [],
@@ -54,7 +56,7 @@ _APP_SETTINGS_JSON_COLS = {"enabled_channels": ["instagram", "shorts"]}
 _CAMPAIGN_BOOL_COLS = ("guardrail_passed",)
 _BRAND_KIT_BOOL_COLS = ("is_archived",)
 _COMPANY_BOOL_COLS = ("guardrail_enabled",)
-_APP_SETTINGS_BOOL_COLS = ("vision_enabled", "naver_keywords_enabled", "show_legacy_designs")
+_APP_SETTINGS_BOOL_COLS = ("vision_enabled", "naver_keywords_enabled", "show_legacy_designs", "web_search_enabled")
 
 # 킷마다 따로 두는 값. 이 밖의 값은 회사 공통(company_profile)이거나 앱 설정(app_settings)입니다.
 BRAND_KIT_FIELDS = (
@@ -65,7 +67,7 @@ BRAND_KIT_FIELDS = (
 # 킷을 복제할 때 옮기는 값 — 이름만 빼고 전부.
 _KIT_COPY_FIELDS = tuple(f for f in BRAND_KIT_FIELDS if f != "name")
 COMPANY_FIELDS = _COMPANY_COLUMNS + ("phone", "email", "address", "registration_no")
-APP_SETTINGS_FIELDS = _APP_SETTINGS_COLUMNS + ("naver_keywords_enabled", "show_legacy_designs")
+APP_SETTINGS_FIELDS = _APP_SETTINGS_COLUMNS + ("naver_keywords_enabled", "show_legacy_designs", "web_search_enabled")
 
 
 def _decode(row, json_cols: Dict[str, Any], bool_cols) -> Optional[Dict[str, Any]]:
@@ -1284,6 +1286,8 @@ def log_usage(
     cached_input_tokens: int = 0,
     campaign_id: Optional[str] = None,
     seconds: float = 0.0,
+    search_count: int = 0,
+    search_cost_usd: float = 0.0,
 ) -> None:
     campaign_id = campaign_id or current_usage_campaign()
     with get_conn() as conn:
@@ -1304,12 +1308,14 @@ def log_usage(
             """
             insert into usage_log (kind, vendor, model, image_count, cache_hits,
                                    est_input_tokens, est_output_tokens, est_saved_tokens, note,
-                                   campaign_id, cached_input_tokens, cost_usd, saved_cost_usd, media_seconds)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   campaign_id, cached_input_tokens, cost_usd, saved_cost_usd, media_seconds,
+                                   search_count, search_cost_usd)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (kind, vendor, model, image_count, cache_hits,
              est_input_tokens, est_output_tokens, est_saved_tokens, note,
-             campaign_id, cached_input_tokens, cost, saved_cost, float(seconds or 0)),
+             campaign_id, cached_input_tokens, cost, saved_cost, float(seconds or 0),
+             int(search_count or 0), float(search_cost_usd or 0)),
         )
 
 
@@ -1451,6 +1457,8 @@ _COST_SELECT = """
     coalesce(sum(est_saved_tokens), 0)              as saved_tokens,
     coalesce(sum(cost_usd), 0)                      as cost_usd,
     coalesce(sum(saved_cost_usd), 0)                as saved_cost_usd,
+    coalesce(sum(search_count), 0)                  as search_count,
+    coalesce(sum(search_cost_usd), 0)               as search_cost_usd,
     coalesce(sum(case when cost_usd is null and (est_input_tokens + est_output_tokens) > 0
                       then 1 else 0 end), 0)        as unpriced_calls
 """
@@ -1463,6 +1471,7 @@ def _cost_summary(where: str = "", params: tuple = ()) -> Dict[str, Any]:
     rate = get_usd_krw()
     out["cost_krw"] = out["cost_usd"] * rate
     out["saved_cost_krw"] = out["saved_cost_usd"] * rate
+    out["search_cost_krw"] = out["search_cost_usd"] * rate
     return out
 
 

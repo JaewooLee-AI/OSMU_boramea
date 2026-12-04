@@ -1659,6 +1659,8 @@ def _build_cost_section(scale: float, rebuild) -> list[ft.Control]:
             stat_card("글 1건당 평균", _won(avg) if posts else "-", f"생성 완료된 글 {posts:,}건 기준", scale=scale),
         ], spacing=12, wrap=True),
         *([ft.Text(budget_note, size=fs(12, scale))] if budget_note else []),
+        *([ft.Text(f"🔎 웹 검색 {total['search_count']:,}건 · {_won(total['search_cost_krw'])} (위 금액과 별도 — 토큰 비용에 포함되지 않음)",
+                   size=fs(12, scale))] if total.get("search_count") else []),
         ft.Row([rate_field, budget_field, ft.FilledButton("환율·예산 저장", on_click=on_save_rate)], spacing=8, wrap=True),
         ft.Text(f"환율 기본값은 {repo.DEFAULT_USD_KRW:,.0f}원입니다 — 실제 환율로 고쳐 쓰세요. 월 예산의 "
                 f"{'%·'.join(str(x) for x in repo.BUDGET_WARN_LEVELS)}%에 이르면 대시보드·워크벤치에 안내합니다(생성을 막지는 않음).",
@@ -1784,6 +1786,36 @@ def _naver_format_controls(scale: float) -> list[ft.Control]:
                 "고를 수 있어 자동으로 바꾸지 않습니다.", size=fs(11, scale), color=BRAND_COLORS["text_muted"]),
         group,
         ft.FilledButton("서식 방식 저장", on_click=on_save),
+        status,
+    ]
+
+
+def _web_search_controls(scale: float) -> list[ft.Control]:
+    """🔎 웹 검색 — 블로그 초안·수정 호출에만 붙는 선택 기능(기본 꺼짐). ai_workers/web_search.py"""
+    from ai_workers import web_search
+
+    switch = ft.Switch(label="블로그 글 생성에 웹 검색 사용", value=bool(repo.get_app_settings().get("web_search_enabled")))
+    status = ft.Text("", size=fs(12, scale))
+
+    def on_change(e: ft.Event) -> None:
+        repo.save_app_settings(web_search_enabled=bool(switch.value))
+        status.value = "✅ 저장했습니다 — 다음 생성·수정부터 " + ("웹 검색을 붙입니다." if switch.value else "검색 없이 씁니다.")
+        status.color = "#1B6E3C"
+        status.update()
+
+    switch.on_change = on_change
+    unconfirmed = [v for v in web_search.SEARCH_PRICE_USD if v not in web_search.SEARCH_PRICE_CONFIRMED]
+    price_note = "검색 단가: " + " · ".join(
+        f"{VENDORS.get(v, {}).get('label', v)} 1건당 ${p:.3f}" + ("(임시값)" if v in unconfirmed else "")
+        for v, p in web_search.SEARCH_PRICE_USD.items()
+    )
+    return [
+        ft.Text("🔎 웹 검색", weight=ft.FontWeight.BOLD, size=fs(14, scale)),
+        ft.Text("행사 일정·운영시간 같은 최신 정보를 검색으로 확인해 씁니다. 켜면 시간과 비용이 늘 수 있고(검색 비용은 토큰 비용과 따로 "
+                "기록), 다른 블로그·커뮤니티·영상 사이트는 검색에서 제외합니다. 확인한 출처는 글과 함께 저장되며 본문에는 넣지 않습니다.",
+                size=fs(12, scale), color=BRAND_COLORS["text_muted"]),
+        switch,
+        ft.Text(price_note, size=fs(11, scale), color=BRAND_COLORS["text_muted"]),
         status,
     ]
 
@@ -1918,6 +1950,8 @@ def _build_channels_tab(scale: float) -> ft.Control:
                     size=fs(11, scale), color=BRAND_COLORS["text_muted"]),
             ft.FilledButton("기본 생성 대상 저장", on_click=on_save_outputs),
             out_status,
+            ft.Divider(),
+            *_web_search_controls(scale),
             ft.Divider(),
             *_music_controls(scale),
             ft.Divider(),

@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator, Optional, Tuple
 
+from ai_workers import web_search
 from core import repo
 from core.crypto_utils import decrypt_api_key
 
@@ -394,32 +395,167 @@ def _call_google(model_name, api_key, prompt, system, max_tokens):
     return text, usage_in, usage_out, truncated, cached
 
 
+# --- 웹 검색을 붙인 호출 --------------------------------------------------------
+# 검색을 켠 호출(블로그 초안·수정)만 씁니다. 반환: (본문, 입력, 출력, 잘림, 캐시, SearchInfo).
+# 본문의 인용 표시 제거는 generate_text_with_search가 합니다.
+
+
+def _call_openai_search(model_name, api_key, prompt, system, max_tokens):
+    from openai import OpenAI
+
+    client = OpenAI(api_key=api_key)
+    headroom = _REASONING_HEADROOM if _is_openai_reasoning_model(model_name) else 0
+    res = client.responses.create(
+        model=model_name,
+        instructions=((system or "") + "\n\n" + web_search.SEARCH_INSTRUCTION).strip(),
+        input=prompt,
+        tools=[{"type": "web_search", "filters": {"blocked_domains": list(web_search.BLOCKED_DOMAINS)}}],
+        include=["web_search_call.action.sources"],
+        max_output_tokens=max_tokens + headroom,
+    )
+    usage_in = usage_out = cached = 0
+    usage = getattr(res, "usage", None)
+    if usage:
+        usage_in, usage_out = usage.input_tokens or 0, usage.output_tokens or 0
+        details = getattr(usage, "input_tokens_details", None)
+        cached = (getattr(details, "cached_tokens", 0) or 0) if details else 0
+    incomplete = getattr(res, "incomplete_details", None)
+    truncated = getattr(res, "status", "") == "incomplete" and getattr(incomplete, "reason", "") == "max_output_tokens"
+    info = web_search.extract_openai(getattr(res, "output", None) or [])
+    return res.output_text or "", usage_in, usage_out, truncated, cached, info
+
+
+def _anthropic_generation(model_name: str) -> int:
+    match = re.match(r"claude-[a-z]+-(\d+)", (model_name or "").lower())
+    return int(match.group(1)) if match else 0
+
+
+def anthropic_search_tool(model_name: str) -> dict:
+    """5세대는 최신 web_search(직접 호출만 — 코드 실행 도구 없이), 그 아래는 20250305."""
+    tool = {
+        "type": "web_search_20250305", "name": "web_search",
+        "max_uses": web_search.ANTHROPIC_MAX_USES, "blocked_domains": list(web_search.BLOCKED_DOMAINS),
+    }
+    if _anthropic_generation(model_name) >= _ANTHROPIC_THINKING_MIN_GENERATION:
+        tool.update(type="web_search_20260209", allowed_callers=["direct"])
+    return tool
+
+
+def _call_anthropic_search(model_name, api_key, prompt, system, max_tokens):
+    from anthropic import Anthropic
+
+    client = Anthropic(api_key=api_key)
+    options = anthropic_request_options(model_name, max_tokens)
+    if "output_config" in options:                    # 5세대: budget_tokens는 오류 — adaptive + effort
+        options["thinking"] = {"type": "adaptive"}
+    system_text = ((system or "") + "\n\n" + web_search.SEARCH_INSTRUCTION).strip()
+    kwargs = {
+        "model": model_name,
+        "tools": [anthropic_search_tool(model_name)],
+        "system": [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}],
+        **options,
+    }
+    messages = [{"role": "user", "content": prompt}]
+    blocks, texts = [], []
+    usage_in = usage_out = cached = searches = 0
+    truncated = False
+    for _ in range(web_search.ANTHROPIC_MAX_CONTINUATIONS + 1):
+        res = client.messages.create(messages=messages, **kwargs)
+        raise_if_refused(res)
+        blocks += list(res.content)
+        texts.append("".join(b.text for b in res.content if getattr(b, "type", "") == "text"))
+        usage = getattr(res, "usage", None)
+        if usage:
+            c = getattr(usage, "cache_read_input_tokens", 0) or 0
+            cached += c
+            usage_in += (usage.input_tokens or 0) + c + (getattr(usage, "cache_creation_input_tokens", 0) or 0)
+            usage_out += usage.output_tokens or 0
+            server = getattr(usage, "server_tool_use", None)
+            searches += getattr(server, "web_search_requests", 0) or 0
+        if res.stop_reason == "pause_turn":          # 서버 도구가 한 턴을 넘김 — 같은 대화를 이어 받기
+            messages = messages + [{"role": "assistant", "content": res.content}]
+            continue
+        truncated = res.stop_reason == "max_tokens"
+        break
+    else:
+        raise RuntimeError("웹 검색 중 응답이 계속 중단되어(pause_turn) 이어 받기를 멈췄습니다. 다시 시도해 주세요.")
+    info = web_search.extract_anthropic(blocks)
+    info.count = max(info.count, searches)
+    return "".join(texts), usage_in, usage_out, truncated, cached, info
+
+
+def _is_bad_request(exc: Exception) -> bool:
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    text = str(exc).lower()
+    return code == 400 or "invalid_argument" in text or "invalid argument" in text or "thinking" in text
+
+
+def _call_google_search(model_name, api_key, prompt, system, max_tokens):
+    from google.genai import types
+
+    client = google_client(api_key)
+    system_text = ((system or "") + "\n\n" + web_search.SEARCH_INSTRUCTION).strip()
+    # 생각을 2048로 묶고 그만큼을 출력 한도에 더합니다(제한하지 않으면 검색 9~14회·2~3만 토큰·잘림).
+    limit = max_tokens + web_search.GOOGLE_THINKING_BUDGET + web_search.GOOGLE_OUTPUT_SLACK
+
+    def _config(exclude: bool, thinking: bool):
+        search = types.GoogleSearch(exclude_domains=list(web_search.BLOCKED_DOMAINS)) if exclude else types.GoogleSearch()
+        kwargs = {"tools": [types.Tool(google_search=search)], "system_instruction": system_text,
+                  "max_output_tokens": limit if thinking else max_tokens + _REASONING_HEADROOM}
+        if thinking:
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=web_search.GOOGLE_THINKING_BUDGET)
+        return types.GenerateContentConfig(**kwargs)
+
+    # 거부되는 설정을 하나씩 걷어 내며 재시도: 차단 목록(지시문으로만 제한) → 생각 한도.
+    attempts = [(True, True), (False, True), (False, False)]
+    res, last = None, None
+    for exclude, thinking in attempts:
+        try:
+            res = client.models.generate_content(model=model_name, contents=prompt, config=_config(exclude, thinking))
+            break
+        except Exception as exc:  # noqa: BLE001
+            if not _is_bad_request(exc):                  # 400 INVALID_ARGUMENT류만 설정 문제로 보고 다시 시도
+                raise
+            last = exc
+    if res is None:
+        raise last
+    text = res.text or ""
+    usage_in = usage_out = cached = 0
+    meta = getattr(res, "usage_metadata", None)
+    if meta:
+        usage_in = getattr(meta, "prompt_token_count", 0) or 0
+        cached = getattr(meta, "cached_content_token_count", 0) or 0
+        # 검색 결과를 읽는 토큰(tool_use_prompt_token_count)은 입력으로 청구됩니다.
+        usage_in += getattr(meta, "tool_use_prompt_token_count", 0) or 0
+        usage_out = (getattr(meta, "candidates_token_count", 0) or 0) + (getattr(meta, "thoughts_token_count", 0) or 0)
+    truncated = False
+    candidates = getattr(res, "candidates", None) or []
+    if candidates:
+        truncated = "MAX_TOKENS" in str(getattr(candidates[0], "finish_reason", "") or "")
+    return text, usage_in, usage_out, truncated, cached, web_search.extract_google(res)
+
+
+_SEARCH_CALLERS = {"openai": _call_openai_search, "anthropic": _call_anthropic_search, "google": _call_google_search}
+
+
 _CALLERS = {"openai": _call_openai, "anthropic": _call_anthropic, "google": _call_google}
 
 
-def generate_text(
-    vendor: str,
-    prompt: str,
-    system: Optional[str] = None,
-    max_tokens: int = 2000,
-    note: Optional[str] = None,
-) -> str:
-    """Routes a prompt to the configured vendor and returns the text response.
-    Records real token usage against `usage_log`.
-
-    Never returns a response the provider cut off at the output ceiling: it
-    retries once with a larger ceiling, then raises OutputTruncatedError. An
-    empty response (e.g. a safety block) raises RuntimeError. Callers that are
-    best-effort already catch exceptions and keep their input unchanged.
-    """
-    caller = _CALLERS.get(vendor)
+def _generate(vendor, prompt, system, max_tokens, note, search: bool):
+    """generate_text·generate_text_with_search의 공통 몸통. 반환: (본문, SearchInfo)."""
+    callers = _SEARCH_CALLERS if search else _CALLERS
+    caller = callers.get(vendor)
     if caller is None:
         raise ValueError(f"Unsupported vendor: {vendor}")
     model_name, api_key = load_vendor_config(vendor)
 
+    info = web_search.SearchInfo()
     budget = max_tokens
     for attempt in range(2):
-        text, usage_in, usage_out, truncated, cached = caller(model_name, api_key, prompt, system, budget)
+        out = caller(model_name, api_key, prompt, system, budget)
+        text, usage_in, usage_out, truncated, cached = out[:5]
+        call_info = out[5] if search else web_search.SearchInfo()
+        info.merge(call_info)         # 잘려서 다시 호출해도 앞 호출의 검색은 이미 청구됐으므로 합칩니다
 
         if not usage_in:
             usage_in = _estimate_tokens((system or "") + prompt)
@@ -432,7 +568,9 @@ def generate_text(
             est_input_tokens=usage_in,
             est_output_tokens=usage_out,
             cached_input_tokens=cached,
-            note=f"{note or 'text'}{' (truncated)' if truncated else ''}",
+            search_count=call_info.count,
+            search_cost_usd=web_search.search_cost_usd(vendor, call_info.count),
+            note=f"{note or 'text'}{' +search' if search else ''}{' (truncated)' if truncated else ''}",
         )
 
         if not truncated:
@@ -451,7 +589,40 @@ def generate_text(
         raise RuntimeError(
             f"모델이 빈 응답을 반환했습니다 ({note or 'text'}). 안전 필터에 걸렸거나 일시적 오류일 수 있습니다."
         )
-    return text
+    return text, info
+
+
+def generate_text(
+    vendor: str,
+    prompt: str,
+    system: Optional[str] = None,
+    max_tokens: int = 2000,
+    note: Optional[str] = None,
+) -> str:
+    """Routes a prompt to the configured vendor and returns the text response.
+    Records real token usage against `usage_log`.
+
+    Never returns a response the provider cut off at the output ceiling: it
+    retries once with a larger ceiling, then raises OutputTruncatedError. An
+    empty response (e.g. a safety block) raises RuntimeError. Callers that are
+    best-effort already catch exceptions and keep their input unchanged.
+    """
+    return _generate(vendor, prompt, system, max_tokens, note, search=False)[0]
+
+
+def generate_text_with_search(
+    vendor: str,
+    prompt: str,
+    system: Optional[str] = None,
+    max_tokens: int = 2000,
+    note: Optional[str] = None,
+) -> "web_search.TextResult":
+    """generate_text에 웹 검색과 생각 한도를 붙인 판. 설정에서 웹 검색이 꺼져 있으면 도구 없이
+    generate_text와 똑같이 부르고 빈 SearchInfo를 돌려줍니다. 본문의 인용 표시는 지운 채로 돌려줍니다."""
+    if not web_search.is_enabled():
+        return web_search.TextResult(generate_text(vendor, prompt, system, max_tokens, note))
+    text, info = _generate(vendor, prompt, system, max_tokens, note, search=True)
+    return web_search.TextResult(web_search.strip_citations(text), info)
 
 
 _EMBEDDING_DIMENSIONS = 1536

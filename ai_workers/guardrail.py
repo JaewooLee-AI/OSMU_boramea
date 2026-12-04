@@ -19,6 +19,7 @@ import json
 import re
 from typing import Dict, List, Optional, Tuple
 
+from ai_workers import web_search
 from ai_workers.multi_llm_router import generate_text
 from core.brand_seed import PHONE as _BRAND_PHONE
 
@@ -453,6 +454,8 @@ def run_llm_audit(
     brand_kit: Optional[dict] = None,
     notice_fields: Optional[dict] = None,
     product_fields: Optional[dict] = None,
+    web_sources: Optional[list] = None,
+    web_queries: Optional[list] = None,
 ) -> Dict:
     """Structured compliance report.
 
@@ -472,7 +475,8 @@ def run_llm_audit(
         raw = generate_text(
             vendor=vendor,
             prompt=text,
-            system=AUDIT_SYSTEM_PROMPT + _verified_facts_block(brand_kit or {}, notice_fields, product_fields),
+            system=AUDIT_SYSTEM_PROMPT + _verified_facts_block(brand_kit or {}, notice_fields, product_fields)
+            + web_search.sources_block(web_sources, web_queries),
             max_tokens=2000,
             note="guardrail-audit",
         )
@@ -597,9 +601,11 @@ def review_and_sanitize(
     vendor: str,
     notice_fields: Optional[dict] = None,
     product_fields: Optional[dict] = None,
+    web_sources: Optional[list] = None,
+    web_queries: Optional[list] = None,
 ) -> Dict:
     dict_sanitized, dictionary_hits = apply_blacklist_dictionary(text, brand_kit.get("blacklist_map", {}))
-    audit = run_llm_audit(dict_sanitized, vendor, brand_kit, notice_fields, product_fields)
+    audit = run_llm_audit(dict_sanitized, vendor, brand_kit, notice_fields, product_fields, web_sources, web_queries)
 
     # Checked against the text the audit *returns*, not the text it read: if
     # corrected_text already narrowed the over-broad sentence, there is
@@ -639,6 +645,8 @@ def apply_guardrail_if_enabled(
     vendor: str,
     notice_fields: Optional[dict] = None,
     product_fields: Optional[dict] = None,
+    web_sources: Optional[list] = None,
+    web_queries: Optional[list] = None,
 ) -> Dict:
     """Returns a report dict even when disabled, so callers always have a
     consistent shape to persist (compliance_pass=None means 'skipped')."""
@@ -648,4 +656,4 @@ def apply_guardrail_if_enabled(
             "dictionary_hits": [], "llm_issues": [], "unverified_issues": [], "suggestions": [],
             "issue_phrases": {}, "cert_scope_issues": [],
         }
-    return review_and_sanitize(text, brand_kit, vendor, notice_fields, product_fields)
+    return review_and_sanitize(text, brand_kit, vendor, notice_fields, product_fields, web_sources, web_queries)

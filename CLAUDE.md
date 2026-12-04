@@ -144,6 +144,11 @@ flet은 `requirements.txt`·`flet_app/pyproject.toml`·워크플로 모두 1.0.2
 - **네이버 키워드 측정(선택)**: `app_settings.naver_keywords_enabled`(기본 꺼짐), 꺼져 있으면 네트워크 전에 `NaverDisabled`.
   `keyword_research.level()`(0 없음/1 API HUB/2 +검색광고). 레벨 1 API는 NCP API HUB(개발자센터 오픈 API 아님).
   `core/setup_check.py` + 대시보드 '시작 점검' 패널.
+- **웹 검색·생각(선택)**: 설정 → 📣 생성 채널의 '웹 검색' 스위치(`app_settings.web_search_enabled`, 기본 꺼짐). 켜면 블로그 초안·수정 호출에만
+  Gemini 그라운딩·Claude web_search·OpenAI web_search를 붙임(`multi_llm_router.generate_text_with_search`, 상수·출처 추출·인용 제거는
+  `ai_workers/web_search.py`). 제외 사이트는 `BLOCKED_DOMAINS` 한 곳. 검색어·출처는 `campaigns.web_queries/web_sources`에 저장하고 본문에는 넣지 않음,
+  검수 프롬프트에는 출처를 넘김. 검색 비용은 `usage_log.search_count/search_cost_usd`로 토큰 비용과 따로. 검색 단가는 공식 문서 확인값
+  (`SEARCH_PRICE_USD`: OpenAI·Claude $10/1k, Gemini 3+ $14/1k 검색어 — 월 무료분은 빼지 않은 상한, Gemini 2.5 이하는 프롬프트당 청구라 다름). 실제 API 호출은 로컬 검증 필요.
 - **선택 생성**: 워크벤치 [이번에 만들 것] — 블로그·카드뉴스·쇼츠를 글마다 골라 만듦(`flet_app/outputs.py`).
   쇼츠만 고르면 카드는 이미지 없이 기획만. 영상 렌더·AI 이미지는 비용 확인을 거쳐 각 화면에서.
 - **화면**: 대시보드 · 워크벤치 · 🃏 카드·쇼츠 스튜디오(`flet_app/views/studio_view.py`) · 📚 보관함(`library_view.py`, `core/library.py`) ·
