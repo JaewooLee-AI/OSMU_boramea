@@ -43,7 +43,8 @@ OSMU_UPDATE_GOLDEN=1 python -m pytest tests/test_golden_cards.py   # 디자인�
 
 데이터 폴더: 소스 실행 시 저장소 루트 `data/`가 있으면 그것, 아니면 `%APPDATA%\OSMU_BORAMEA`(Windows) ·
 `~/Library/Application Support/OSMU_BORAMEA`(macOS) (`core/db.py`의 `_default_data_dir`, `.env`의 `OSMU_DATA_DIR`이 우선).
-설치 폴더에는 쓰지 않습니다. 워크플로는 빌드 전에 `test` 잡(ubuntu, pytest)을 먼저 돌리고, 실패하면 빌드·Release가 막힙니다.
+설치 폴더에는 쓰지 않습니다. 워크플로는 `test` 잡(ubuntu, pytest를 러너 4대로 나눔 — `OSMU_SHARD=k/4`, `tests/conftest.py`)과 Windows `build` 잡을 동시에 돌리고,
+둘 다 성공해야 `release` 잡이 Release를 게시합니다(시험이 실패하면 Release가 막힘).
 flet은 `requirements.txt`·`flet_app/pyproject.toml`·워크플로 모두 1.0.2로 고정합니다(올릴 때는 flet·flet-cli·flet-desktop이 같은 판으로
 나와 있는지 확인하고 세 곳을 함께 바꿈). 로컬 가상환경도 `pip install -r requirements.txt`로 맞춥니다.
 
