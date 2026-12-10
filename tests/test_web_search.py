@@ -274,3 +274,39 @@ def test_campaign_stores_queries_and_sources():
     repo.update_campaign(cid, web_queries=["a"], web_sources=[{"title": "t", "url": "https://a.kr"}])
     c = repo.get_campaign(cid)
     assert c["web_queries"] == ["a"] and c["web_sources"][0]["url"] == "https://a.kr"
+
+
+# --- 글마다 켜기/끄기 ----------------------------------------------------------------------
+
+def test_per_post_choice_overrides_app_default():
+    cid = repo.insert_campaign(source_type="manual", memo="m")["id"]
+    assert repo.get_campaign(cid)["web_search"] is None
+    assert web_search.wanted(repo.get_campaign(cid)) is False          # 글에 정하지 않음 → 설정(기본 꺼짐)
+    repo.save_app_settings(web_search_enabled=True)
+    assert web_search.wanted(repo.get_campaign(cid)) is True
+    repo.update_campaign(cid, web_search=False)                         # 이 글만 끔
+    assert repo.get_campaign(cid)["web_search"] is False
+    assert web_search.wanted(repo.get_campaign(cid)) is False
+    repo.save_app_settings(web_search_enabled=False)
+    repo.update_campaign(cid, web_search=True)                          # 설정은 꺼도 이 글만 켬
+    assert web_search.wanted(repo.get_campaign(cid)) is True
+
+
+def test_write_call_follows_the_post_switch(monkeypatch):
+    from ai_workers import content_writer as cw
+    calls = []
+    monkeypatch.setattr(cw, "generate_text", lambda **k: calls.append("plain") or "본문")
+    monkeypatch.setattr(cw, "generate_text_with_search",
+                        lambda **k: calls.append(("search", k.get("enabled"))) or web_search.TextResult("본문"))
+    cw._write_call({"web_search": None}, vendor="google", prompt="p")
+    cw._write_call({"web_search": True}, vendor="google", prompt="p")
+    cw._write_call({"web_search": False}, vendor="google", prompt="p")
+    assert calls == ["plain", ("search", True), "plain"]
+
+
+def test_explicit_enabled_bypasses_app_setting(monkeypatch, vendor_cfg):
+    used = []
+    monkeypatch.setitem(router._SEARCH_CALLERS, "google",
+                        lambda *a: used.append(1) or ("본문", 1, 1, False, 0, web_search.SearchInfo()))
+    router.generate_text_with_search("google", "p", "s", 100, enabled=True)     # 설정은 꺼져 있음
+    assert used == [1]

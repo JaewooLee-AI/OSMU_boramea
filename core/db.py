@@ -469,6 +469,8 @@ _ADDED_COLUMNS = {
         # 웹 검색으로 쓴 검색어(JSON 목록)와 출처([{title, url}] JSON). 본문에는 넣지 않는다.
         "web_queries": "text not null default '[]'",
         "web_sources": "text not null default '[]'",
+        # 이 글에 웹 검색을 쓸지: null = 설정의 기본값을 따름, 1 켬, 0 끔(워크벤치 스위치).
+        "web_search": "integer",
     },
     "app_settings": {
         "web_search_enabled": "integer not null default 0",

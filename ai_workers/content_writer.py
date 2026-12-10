@@ -401,11 +401,11 @@ def apply_format(campaign_id: str, strength: Optional[str] = None, progress: Pro
     return repo.get_campaign(campaign_id)
 
 
-def _write_call(**kwargs) -> "web_search.TextResult":
-    """본문 초안·수정 호출. 설정에서 웹 검색을 켠 때만 검색(과 생각 한도)을 붙입니다.
-    꺼져 있으면 예전과 똑같이 이 모듈의 generate_text를 부릅니다."""
-    if web_search.is_enabled():
-        return generate_text_with_search(**kwargs)
+def _write_call(campaign: Optional[dict], **kwargs) -> "web_search.TextResult":
+    """본문 초안·수정 호출. 이 글에 웹 검색을 켠 때만(워크벤치 스위치, 정하지 않았으면 설정의 기본값)
+    검색(과 생각 한도)을 붙입니다. 꺼져 있으면 예전과 똑같이 이 모듈의 generate_text를 부릅니다."""
+    if web_search.wanted(campaign):
+        return generate_text_with_search(**kwargs, enabled=True)
     return web_search.TextResult(generate_text(**kwargs))
 
 
@@ -760,6 +760,7 @@ def run_pipeline(campaign_id: str, progress: Progress = None) -> Dict:
             draft_mode = {**mode, "length_range": None}
 
         draft_result = _write_call(
+            campaign,
             vendor=vendor,
             prompt=prompt,
             system=build_blog_system_prompt(
@@ -1033,6 +1034,7 @@ def revise_content(
         if requests:
             _report(progress, "수정 요청 반영 중…")
             revision_result = _write_call(
+                campaign,
                 vendor=vendor,
                 prompt=f"[현재 본문]\n{base_content}\n\n" + "\n\n".join(requests),
                 system=REVISION_SYSTEM_PROMPT,

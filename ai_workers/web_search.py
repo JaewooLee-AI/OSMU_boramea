@@ -102,6 +102,12 @@ def is_enabled() -> bool:
         return False
 
 
+def wanted(campaign: Optional[dict]) -> bool:
+    """이 글에 검색을 붙일지 — 글에 정한 값(워크벤치 스위치)이 있으면 그것, 없으면 설정의 기본값."""
+    choice = (campaign or {}).get("web_search")
+    return is_enabled() if choice is None else bool(choice)
+
+
 def search_cost_usd(vendor: str, count: int) -> float:
     return SEARCH_PRICE_USD.get(vendor, 0.0) * max(0, int(count or 0))
 

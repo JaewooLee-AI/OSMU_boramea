@@ -20,7 +20,7 @@ import time
 
 import flet as ft
 
-from ai_workers import blog_images, content_mode, factsheet, formatting, post_types, vision
+from ai_workers import blog_images, content_mode, factsheet, formatting, post_types, vision, web_search
 from cards import ffmpeg_tools
 from ai_workers.content_writer import (
     LENGTH_MODES,
@@ -465,10 +465,33 @@ def _build_campaign_editor(
 
     mode_group.on_change = on_mode_change
 
+    # --- 웹 검색 (글마다) --------------------------------------------------------
+    # 기본값은 ⚙️ 설정 → 📣 생성 채널의 '웹 검색'. 여기서 바꾸면 이 글에만 적용되고 바로 저장된다.
+    search_switch = ft.Switch(label="🔎 이 글을 쓸 때 웹 검색 사용", value=web_search.wanted(campaign))
+    search_caption = ft.Text("", size=fs(11, scale), color=BRAND_COLORS["text_muted"])
+
+    def _search_caption() -> str:
+        own = campaign.get("web_search") is not None
+        base = ("행사 일정·운영시간 같은 최신 정보를 검색으로 확인해 씁니다(시간·비용이 늘 수 있음). 확인한 출처는 아래 결과에 보이고 본문에는 넣지 않습니다."
+                if search_switch.value else "검색 없이 메모·브랜드 킷 정보만으로 씁니다.")
+        return base + (" (이 글에만 적용)" if own else " (설정의 기본값)")
+
+    search_caption.value = _search_caption()
+
+    def on_search_toggle(e: ft.Event) -> None:
+        campaign["web_search"] = bool(search_switch.value)
+        repo.update_campaign(campaign_id, web_search=bool(search_switch.value))
+        search_caption.value = _search_caption()
+        search_caption.update()
+
+    search_switch.on_change = on_search_toggle
+
     controls += [
         ft.Text("🎚️ 콘텐츠 모드", weight=ft.FontWeight.BOLD, size=fs(13, scale)),
         mode_group,
         mode_caption,
+        search_switch,
+        search_caption,
     ]
 
     # --- 글 유형 ---------------------------------------------------------------
@@ -1574,6 +1597,8 @@ def cost_summary_text(cost: dict | None) -> str | None:
     text = f"💰 {what} 약 {cost.get('cost_krw', 0):,.0f}원 (${cost.get('cost_usd', 0):.4f}, AI 호출 {cost['calls']}회)"
     if cost.get("unpriced_calls"):
         text += f" — 단가 미등록 호출 {cost['unpriced_calls']}회는 빠져 있습니다"
+    if cost.get("search_count"):
+        text += f" + 웹 검색 {cost['search_count']}건 약 {cost.get('search_cost_krw', 0):,.0f}원(별도)"
     return text + ". 예산 참고용 추정값입니다."
 
 
@@ -1650,6 +1675,20 @@ def _build_report_controls(campaign: dict, scale: float) -> list[ft.Control]:
     if report.get("photo_people"):
         body.append(ft.Text(f"🧑‍🤝‍🧑 사람이 보이는 사진 {report['photo_people']}장 — 발행 전 얼굴·동의를 확인하세요(후기 글은 게시 화면에서 확인 체크가 필요합니다).",
                             size=fs(11, scale), color="#8A6D3B"))
+    searched = report.get("web_search")
+    if searched is not None:
+        sources = campaign.get("web_sources") or []
+        queries = campaign.get("web_queries") or []
+        body.append(ft.Text(f"🔎 웹 검색 {searched.get('count', 0)}회 · 확인한 출처 {len(sources)}개"
+                            + ("" if sources or searched.get("count") else " — 검색 결과가 오지 않았습니다(모델에 따라 검색 기록을 주지 않음)"),
+                            size=fs(11, scale)))
+        if queries:
+            body.append(ft.Text("  검색어: " + ", ".join(queries[:8]), size=fs(10, scale), color=BRAND_COLORS["text_muted"]))
+        for src in sources[:10]:
+            body.append(ft.Text(f"  · {src.get('title') or src['url']}", size=fs(10, scale), selectable=True,
+                                tooltip=src["url"], color=BRAND_COLORS["text_muted"]))
+        if len(sources) > 10:
+            body.append(ft.Text(f"  … 외 {len(sources) - 10}개", size=fs(10, scale), color=BRAND_COLORS["text_muted"]))
     used_mode = report.get("content_mode")
     if used_mode:
         body.append(ft.Text(f"🎚️ 생성 모드: {content_mode.label_of(used_mode)}", size=fs(11, scale)))

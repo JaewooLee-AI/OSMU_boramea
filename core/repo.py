@@ -53,7 +53,7 @@ _BRAND_KIT_JSON_COLS = {
 _COMPANY_JSON_COLS = {"blacklist_map": {}}
 _APP_SETTINGS_JSON_COLS = {"enabled_channels": ["instagram", "shorts"]}
 
-_CAMPAIGN_BOOL_COLS = ("guardrail_passed",)
+_CAMPAIGN_BOOL_COLS = ("guardrail_passed", "web_search")
 _BRAND_KIT_BOOL_COLS = ("is_archived",)
 _COMPANY_BOOL_COLS = ("guardrail_enabled",)
 _APP_SETTINGS_BOOL_COLS = ("vision_enabled", "naver_keywords_enabled", "show_legacy_designs", "web_search_enabled")

@@ -616,10 +616,11 @@ def generate_text_with_search(
     system: Optional[str] = None,
     max_tokens: int = 2000,
     note: Optional[str] = None,
+    enabled: Optional[bool] = None,
 ) -> "web_search.TextResult":
-    """generate_text에 웹 검색과 생각 한도를 붙인 판. 설정에서 웹 검색이 꺼져 있으면 도구 없이
-    generate_text와 똑같이 부르고 빈 SearchInfo를 돌려줍니다. 본문의 인용 표시는 지운 채로 돌려줍니다."""
-    if not web_search.is_enabled():
+    """generate_text에 웹 검색과 생각 한도를 붙인 판. `enabled`가 None이면 설정의 기본값을 따르고,
+    꺼져 있으면 도구 없이 generate_text와 똑같이 부르고 빈 SearchInfo를 돌려줍니다. 본문의 인용 표시는 지운 채로 돌려줍니다."""
+    if not (web_search.is_enabled() if enabled is None else enabled):
         return web_search.TextResult(generate_text(vendor, prompt, system, max_tokens, note))
     text, info = _generate(vendor, prompt, system, max_tokens, note, search=True)
     return web_search.TextResult(web_search.strip_citations(text), info)

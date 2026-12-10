@@ -130,6 +130,9 @@ flet은 `requirements.txt`·`flet_app/pyproject.toml`·워크플로 모두 1.0.2
     (대표 장면 1컷을 블로그 사진으로)와 스튜디오 [쇼츠용 동영상 올리기]. 올린 동영상은 카드 사진 칸에 자동 배치하지 않고 쇼츠 장면에서만
     고르며, 📦 데이터 옮기기에서도 빠짐. 앱 시작 때 `main.py`가 업로드 서버 폴더를 준비(브라우저 실행용).
   - 카드 내용 맞춤 배치(사진 모양·글 카드·묻고 답하기·큰 숫자·안내·형광펜), 쇼츠 대본 장면별 미디어·말 끊김 줄이기, `ffmpeg_tools.probe_size`.
+  - 앱 화면 글꼴 Pretendard(`flet_app/assets/fonts`, OFL 원문 동봉, `theme.APP_FONT`·`main.py`의 `page.fonts`, 시험 `test_app_font.py`).
+  - 2026-12-10 대조: 카드·쇼츠 엔진(`shorts_renderer`·`shorts_typo`·`shorts_ed`·`bgm`·`card_renderer`·`card_studio`·`shorts_studio`·`storage`·`tokens`·`lint`)은
+    onjaram과 파일이 같고, 나머지 차이는 부동산 문구·색·연락처입니다. 이 앱에만 있는 것: 웹 검색, 진행 창 `run_in_thread`, 워크벤치 동영상 칸, 오류 로그.
   - 기준 그림(`tests/golden/`)은 이 앱의 색으로 다시 만들었습니다. 코드 주석·시험에는 온자람 문구가 일부 남아 있습니다.
 - **쇼츠 전용 화면**(`cards/shorts_ed.py`, `ShortsRendererService._ed_scene_segment`): 장면 = 바탕(9:16 카드) + 사진 칸 미디어 +
   목록 칸 + 큰 자막. 카드 렌더러가 `ed_regions`(사진 칸·목록 칸·제목·숫자 칸 위치와 색)를 남기고 쇼츠가 그 위치로 층을 합성.
@@ -144,7 +147,8 @@ flet은 `requirements.txt`·`flet_app/pyproject.toml`·워크플로 모두 1.0.2
 - **네이버 키워드 측정(선택)**: `app_settings.naver_keywords_enabled`(기본 꺼짐), 꺼져 있으면 네트워크 전에 `NaverDisabled`.
   `keyword_research.level()`(0 없음/1 API HUB/2 +검색광고). 레벨 1 API는 NCP API HUB(개발자센터 오픈 API 아님).
   `core/setup_check.py` + 대시보드 '시작 점검' 패널.
-- **웹 검색·생각(선택)**: 설정 → 📣 생성 채널의 '웹 검색' 스위치(`app_settings.web_search_enabled`, 기본 꺼짐). 켜면 블로그 초안·수정 호출에만
+- **웹 검색·생각(선택)**: 설정 → 📣 생성 채널의 '웹 검색' 스위치는 새 글의 기본값(`app_settings.web_search_enabled`, 기본 꺼짐), 워크벤치 [🔎 이 글을 쓸 때 웹 검색 사용]으로
+  글마다 켜고 끔(`campaigns.web_search`: null=기본값 따름, `web_search.wanted`). 켜면 블로그 초안·수정 호출에만
   Gemini 그라운딩·Claude web_search·OpenAI web_search를 붙임(`multi_llm_router.generate_text_with_search`, 상수·출처 추출·인용 제거는
   `ai_workers/web_search.py`). 제외 사이트는 `BLOCKED_DOMAINS` 한 곳. 검색어·출처는 `campaigns.web_queries/web_sources`에 저장하고 본문에는 넣지 않음,
   검수 프롬프트에는 출처를 넘김. 검색 비용은 `usage_log.search_count/search_cost_usd`로 토큰 비용과 따로. 검색 단가는 공식 문서 확인값

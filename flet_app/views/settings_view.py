@@ -1794,12 +1794,12 @@ def _web_search_controls(scale: float) -> list[ft.Control]:
     """🔎 웹 검색 — 블로그 초안·수정 호출에만 붙는 선택 기능(기본 꺼짐). ai_workers/web_search.py"""
     from ai_workers import web_search
 
-    switch = ft.Switch(label="블로그 글 생성에 웹 검색 사용", value=bool(repo.get_app_settings().get("web_search_enabled")))
+    switch = ft.Switch(label="새 글의 웹 검색 기본값: 켬", value=bool(repo.get_app_settings().get("web_search_enabled")))
     status = ft.Text("", size=fs(12, scale))
 
     def on_change(e: ft.Event) -> None:
         repo.save_app_settings(web_search_enabled=bool(switch.value))
-        status.value = "✅ 저장했습니다 — 다음 생성·수정부터 " + ("웹 검색을 붙입니다." if switch.value else "검색 없이 씁니다.")
+        status.value = "✅ 저장했습니다 — 글마다 정하지 않은 글은 다음 생성·수정부터 " + ("웹 검색을 붙입니다." if switch.value else "검색 없이 씁니다.")
         status.color = "#1B6E3C"
         status.update()
 
@@ -1812,7 +1812,8 @@ def _web_search_controls(scale: float) -> list[ft.Control]:
     return [
         ft.Text("🔎 웹 검색", weight=ft.FontWeight.BOLD, size=fs(14, scale)),
         ft.Text("행사 일정·운영시간 같은 최신 정보를 검색으로 확인해 씁니다. 켜면 시간과 비용이 늘 수 있고(검색 비용은 토큰 비용과 따로 "
-                "기록), 다른 블로그·커뮤니티·영상 사이트는 검색에서 제외합니다. 확인한 출처는 글과 함께 저장되며 본문에는 넣지 않습니다.",
+                "기록), 다른 블로그·커뮤니티·영상 사이트는 검색에서 제외합니다. 확인한 출처는 글과 함께 저장되며 본문에는 넣지 않습니다. "
+                "글마다 워크벤치의 [🔎 웹 검색] 스위치로 따로 켜고 끌 수 있습니다(글에 정하지 않았으면 이 기본값).",
                 size=fs(12, scale), color=BRAND_COLORS["text_muted"]),
         switch,
         ft.Text(price_note, size=fs(11, scale), color=BRAND_COLORS["text_muted"]),
